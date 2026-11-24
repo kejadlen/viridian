@@ -27,6 +27,9 @@ use tempfile::TempDir;
 fn cmd() -> assert_cmd::Command {
     let mut cmd = cargo_bin_cmd!("viri");
     cmd.env("XDG_CONFIG_HOME", "/nonexistent-viri-config");
+    // miette's graphical reports wrap at a width that temp-dir paths can
+    // push a message across, splitting the text tests match on.
+    cmd.env("NO_GRAPHICS", "1");
     cmd
 }
 
