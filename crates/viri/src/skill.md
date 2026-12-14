@@ -49,23 +49,26 @@ Values are quoted strings, so the file is valid KDL. `slug` and
 
 ## The edit buffer
 
-`viri new` and `viri edit` open a buffer with the metadata as
-frontmatter, followed by the body:
+`viri new` and `viri edit` open a buffer with the metadata as KDL
+frontmatter between `---` lines, followed by the body:
 
 ```
 ---
-id: kxrvwzpm
-slug: sesame-noodles
-created: 2026-11-21T16:02:11Z
-tags:
-  - recipe
-parents:
-  - qmplyuym
+id "kxrvwzpm"
+slug "sesame-noodles"
+created "2026-11-21T16:02:11Z"
+tags "recipe"
+parent "qmplyuym"
 ---
 # Sesame noodles
 ```
 
-`viri new` leaves `slug:` empty for you to fill. Don't change `id`.
+The frontmatter is an `id` line followed by the node's block from
+`viri.kdl`, written the same way, so components viri doesn't know
+appear in the buffer too. Leave them alone and they're saved as they
+were. KDL allows bare strings, so `tags recipe` works as well as `tags
+"recipe"`. `viri new` writes `slug ""` for you to fill. Don't change
+`id`.
 
 On save, `viri` validates the buffer. If it's valid, `viri` commits the
 body below the working-copy commit `@`, as `viri: new <slug>` or `viri:
@@ -73,9 +76,11 @@ edit <slug>`, and writes the `node` block to `viri.kdl`. A changed slug
 renames the body file in a commit of its own. `viri.kdl` stays
 uncommitted in `@`; commit it yourself with jj.
 
-If the buffer isn't valid, the editor reopens with the errors as
-comments. Quitting without fixing them keeps the buffer in
-`.viri/recovery/` and changes nothing.
+If the buffer isn't valid, the editor reopens with the errors as `//
+viri:` comments just below the opening `---`, each naming its field and
+line, such as `// viri: slug (line 5): required`. viri replaces them
+each round, so you don't need to delete them. Quitting without fixing
+the errors keeps the buffer in `.viri/recovery/` and changes nothing.
 
 ## Editing without a terminal
 
@@ -89,7 +94,7 @@ whose body is in `body.md`:
 cat > fill.sh <<'EOF'
 #!/bin/sh
 set -eu
-sed "s/^slug:\$/slug: $SLUG/" "$1" > "$1.tmp"
+sed "s/^slug \"\"\$/slug \"$SLUG\"/" "$1" > "$1.tmp"
 cat "$BODY" >> "$1.tmp"
 mv "$1.tmp" "$1"
 EOF

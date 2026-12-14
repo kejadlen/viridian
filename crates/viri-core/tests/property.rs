@@ -189,6 +189,7 @@ fn valid_metadata_validates_clean(tc: TestCase) {
         created: Some(timestamp(&tc)),
         tags,
         parents,
+        extra: vec![],
     };
     assert!(meta.validate(&ids).is_empty());
 }
@@ -212,6 +213,7 @@ fn bad_slugs_are_flagged_at_the_slug_path(tc: TestCase) {
         created: Some(timestamp(&tc)),
         tags: vec![],
         parents: vec![],
+        extra: vec![],
     };
     let errors = meta.validate(&ids);
     assert!(
@@ -231,6 +233,7 @@ fn bad_components_are_flagged_at_their_index(tc: TestCase) {
         created: Some(Timestamp::UNIX_EPOCH),
         tags: vec!["ok".to_owned(), "two words".to_owned()],
         parents: vec![known_id, unknown, unknown],
+        extra: vec![],
     };
     let errors = meta.validate(&known);
     assert!(errors.iter().any(|e| e.path == "tags[1]"), "{errors:?}");

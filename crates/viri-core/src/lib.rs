@@ -9,6 +9,7 @@
     )
 )]
 
+pub mod block;
 pub mod body;
 pub mod garden;
 pub mod gardens;

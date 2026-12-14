@@ -9,7 +9,6 @@ use miette::Diagnostic;
 use tempfile::NamedTempFile;
 use thiserror::Error;
 use viri_core::id::NodeId;
-use viri_core::schema::ValidationError;
 
 use crate::buffer;
 
@@ -32,50 +31,22 @@ pub fn run(
         run_editor(file.path())?;
         let edited = fs_err::read_to_string(file.path())?;
 
-        if edited == text {
-            // The editor round produced exactly what we rendered. If that
-            // had errors, the user quit without fixing them.
-            match buffer::parse(&edited, expected_id) {
-                Ok(parsed) => {
-                    let errors = validate(&parsed, ids);
-                    if errors.is_empty() {
-                        return Ok(parsed);
-                    }
-                    return Err(save_recovery(
-                        garden_root,
-                        expected_id,
-                        &edited,
-                        errors.len(),
-                    ));
-                }
-                Err(errors) => {
-                    return Err(save_recovery(
-                        garden_root,
-                        expected_id,
-                        &edited,
-                        errors.len(),
-                    ));
-                }
+        let clean = buffer::strip_annotations(&edited);
+        match buffer::check(&clean, expected_id, ids) {
+            Ok(parsed) => return Ok(parsed),
+            // The editor round changed nothing, so the user quit without
+            // fixing the errors.
+            Err(errors) if edited == text => {
+                return Err(save_recovery(
+                    garden_root,
+                    expected_id,
+                    &edited,
+                    errors.len(),
+                ));
             }
+            Err(errors) => text = buffer::annotate(&clean, &errors),
         }
-
-        let errors = match buffer::parse(&edited, expected_id) {
-            Ok(parsed) => {
-                let errors = validate(&parsed, ids);
-                if errors.is_empty() {
-                    return Ok(parsed);
-                }
-                errors
-            }
-            Err(errors) => errors,
-        };
-        text = inject(&edited, &errors);
     }
-}
-
-/// The errors that apply to a parsed buffer, beyond what parsing checks.
-fn validate(buffer: &buffer::Buffer, ids: &BTreeSet<NodeId>) -> Vec<ValidationError> {
-    buffer.meta.validate(ids)
 }
 
 fn run_editor(path: &std::path::Path) -> Result<(), EditorError> {
@@ -98,25 +69,6 @@ fn run_editor(path: &std::path::Path) -> Result<(), EditorError> {
         return Err(EditorError::Exited(status));
     }
     Ok(())
-}
-
-/// Inserts validation errors as comments at the top of the frontmatter,
-/// inside the opening fence, where parsing skips them.
-fn inject(text: &str, errors: &[ValidationError]) -> String {
-    let mut out = String::from("---\n");
-    out.push_str(&format!(
-        "# viri: {} error(s), fix them and save again\n",
-        errors.len()
-    ));
-    for error in errors {
-        out.push_str(&format!("# {error}\n"));
-    }
-    if let Some(rest) = text.strip_prefix("---\n") {
-        out.push_str(rest);
-    } else {
-        out.push_str(text);
-    }
-    out
 }
 
 fn save_recovery(garden_root: &Utf8Path, id: &NodeId, text: &str, errors: usize) -> EditorError {
@@ -188,20 +140,4 @@ pub enum EditorError {
     #[error(transparent)]
     #[diagnostic(code(viri::editor::io))]
     Io(#[from] std::io::Error),
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn injected_errors_stay_inside_the_opening_fence() {
-        let errors = vec![viri_core::schema::ValidationError::new("slug", "required")];
-        let text = inject("---\nid: zkqpmzxy\n---\nbody\n", &errors);
-        assert!(text.starts_with("---\n# viri: 1 error(s)"), "{text}");
-        // The injected buffer must still parse, so the next editor round
-        // starts from a valid buffer.
-        let id: viri_core::NodeId = "zkqpmzxy".parse().unwrap();
-        assert!(crate::buffer::parse(&text, &id).is_ok());
-    }
 }

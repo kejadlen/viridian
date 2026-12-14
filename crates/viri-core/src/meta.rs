@@ -1,22 +1,23 @@
 //! Metadata for a garden: one hand-friendly `viri.kdl` file.
 //!
 //! The file is a `garden "<name>"` line followed by one `node` block per
-//! node. Values are quoted strings, so the file is valid KDL and the `kdl`
-//! crate parses it. Unknown components are preserved untouched; a build that
-//! doesn't know a schema can still round-trip it.
+//! node, whose children [`crate::block`] maps to and from [`NodeMeta`].
+//! Values are quoted strings, so the file is valid KDL and the `kdl` crate
+//! parses it. Unknown components are preserved; a build that doesn't know
+//! a schema can still round-trip it.
 
 use std::collections::BTreeSet;
-use std::str::FromStr;
 
 use camino::Utf8Path;
 use camino::Utf8PathBuf;
-use jiff::Timestamp;
 use kdl::KdlDocument;
 use kdl::KdlError;
 use kdl::KdlNode;
 use miette::Diagnostic;
 use thiserror::Error;
 
+use crate::block;
+use crate::block::only_string_arg;
 use crate::id::NodeId;
 use crate::schema::NodeMeta;
 
@@ -26,15 +27,7 @@ use crate::schema::NodeMeta;
 pub struct Meta {
     path: Utf8PathBuf,
     name: String,
-    blocks: Vec<Block>,
-}
-
-/// One `node` block: the typed metadata plus any components this build
-/// doesn't know, preserved for the write.
-#[derive(Debug)]
-struct Block {
-    meta: NodeMeta,
-    extra: Vec<KdlNode>,
+    nodes: Vec<NodeMeta>,
 }
 
 impl Meta {
@@ -68,7 +61,7 @@ impl Meta {
             }
         };
 
-        let mut blocks = Vec::new();
+        let mut metas = Vec::new();
         let mut ids = BTreeSet::new();
         for node in nodes {
             if node.name().value() != "node" {
@@ -77,16 +70,20 @@ impl Meta {
                     node.name().value()
                 )));
             }
-            let id: NodeId = only_string_arg(node)
-                .map_err(invalid)?
+            let raw = only_string_arg(node).map_err(invalid)?;
+            let id: NodeId = raw
                 .parse()
-                .map_err(|_| invalid(format!("`{}` is not a node id", node.name().value())))?;
+                .map_err(|_| invalid(format!("`{raw}` is not a node id")))?;
             if !ids.insert(id) {
                 return Err(invalid(format!("node {id} appears twice")));
             }
-            blocks.push(parse_block(id, node).map_err(invalid)?);
+            metas.push(parse_node(id, node, text).map_err(invalid)?);
         }
-        Ok(Meta { path, name, blocks })
+        Ok(Meta {
+            path,
+            name,
+            nodes: metas,
+        })
     }
 
     pub fn garden_name(&self) -> &str {
@@ -94,30 +91,24 @@ impl Meta {
     }
 
     pub fn ids(&self) -> BTreeSet<NodeId> {
-        self.blocks.iter().map(|b| b.meta.id).collect()
+        self.nodes.iter().map(|m| m.id).collect()
     }
 
     pub fn get(&self, id: &NodeId) -> Option<&NodeMeta> {
-        self.blocks
-            .iter()
-            .find(|b| b.meta.id == *id)
-            .map(|b| &b.meta)
+        self.nodes.iter().find(|m| m.id == *id)
     }
 
     /// Inserts or replaces a node's metadata, appending new nodes at the end
     /// so file order stays creation order.
     pub fn upsert(&mut self, meta: NodeMeta) {
-        match self.blocks.iter_mut().find(|b| b.meta.id == meta.id) {
-            Some(block) => block.meta = meta,
-            None => self.blocks.push(Block {
-                meta,
-                extra: vec![],
-            }),
+        match self.nodes.iter_mut().find(|m| m.id == meta.id) {
+            Some(existing) => *existing = meta,
+            None => self.nodes.push(meta),
         }
     }
 
     pub fn nodes(&self) -> impl Iterator<Item = &NodeMeta> {
-        self.blocks.iter().map(|b| &b.meta)
+        self.nodes.iter()
     }
 
     /// Writes the file through a tempfile and rename, so a crash mid-write
@@ -137,145 +128,36 @@ impl Meta {
     }
 
     fn to_text(&self) -> String {
-        let mut out = String::new();
-        out.push_str(&format!("garden \"{}\"\n", self.name));
-        for block in &self.blocks {
-            out.push_str("\nnode \"");
-            out.push_str(&block.meta.id.to_string());
-            out.push_str("\" {\n");
-            if let Some(slug) = block.meta.slug.as_deref() {
-                out.push_str(&format!("    slug \"{slug}\"\n"));
-            }
-            if let Some(created) = block.meta.created {
-                out.push_str(&format!("    created \"{created}\"\n"));
-            }
-            for tag in &block.meta.tags {
-                out.push_str(&format!("    tags \"{tag}\"\n"));
-            }
-            for parent in &block.meta.parents {
-                out.push_str(&format!("    parent \"{parent}\"\n"));
-            }
-            for extra in &block.extra {
-                write_node(&mut out, extra, 1);
-            }
+        let mut out = format!("garden {}\n", block::quote(&self.name));
+        for meta in &self.nodes {
+            out.push_str(&format!(
+                "\nnode {} {{\n",
+                block::quote(&meta.id.to_string())
+            ));
+            block::write(&mut out, meta, 1);
             out.push_str("}\n");
         }
         out
     }
 }
 
-/// Writes an unknown component in the file's canonical style, normalizing
-/// whatever formatting it was parsed with. Comments inside it are lost;
-/// the component's data is not.
-fn write_node(out: &mut String, node: &KdlNode, depth: usize) {
-    let indent = "    ".repeat(depth);
-    out.push_str(&indent);
-    out.push_str(node.name().value());
-    for entry in node.entries() {
-        match entry.name() {
-            Some(name) => out.push_str(&format!(" {name}={}", kdl_value(entry.value()))),
-            None => out.push_str(&format!(" {}", kdl_value(entry.value()))),
-        }
-    }
-    if let Some(children) = node.children() {
-        out.push_str(" {\n");
-        for child in children.nodes() {
-            write_node(out, child, depth.saturating_add(1));
-        }
-        out.push_str(&indent);
-        out.push_str("}\n");
-    } else {
-        out.push('\n');
-    }
-}
-
-/// A KDL literal for a value; `KdlValue`'s own `Display` prints strings
-/// bare, which would not round-trip.
-fn kdl_value(value: &kdl::KdlValue) -> String {
-    match value {
-        kdl::KdlValue::String(s) => {
-            let escaped = s
-                .replace('\\', "\\\\")
-                .replace('"', "\\\"")
-                .replace('\n', "\\n");
-            format!("\"{escaped}\"")
-        }
-        other => other.to_string(),
-    }
-}
-
-fn parse_block(id: NodeId, node: &KdlNode) -> Result<Block, String> {
-    let mut slug = None;
-    let mut created = None;
-    let mut tags = Vec::new();
-    let mut parents = Vec::new();
-    let mut extra = Vec::new();
-
+/// A `node` block's metadata, which in `viri.kdl` must have a slug and a
+/// created time.
+fn parse_node(id: NodeId, node: &KdlNode, text: &str) -> Result<NodeMeta, String> {
     let children = node
         .children()
         .ok_or_else(|| format!("node {id} has no `{{ }}` block"))?;
-    for child in children.nodes() {
-        let name = child.name().value();
-        let value = || only_string_arg(child);
-        match name {
-            "slug" => {
-                if slug.is_some() {
-                    return Err(format!("node {id} has two `slug` lines"));
-                }
-                slug = Some(value()?);
-            }
-            "created" => {
-                if created.is_some() {
-                    return Err(format!("node {id} has two `created` lines"));
-                }
-                let raw = value()?;
-                created = Some(
-                    Timestamp::from_str(&raw)
-                        .map_err(|_| format!("node {id}: `{raw}` is not an RFC 3339 timestamp"))?,
-                );
-            }
-            "tags" => tags.push(value()?),
-            "parent" => {
-                let raw = value()?;
-                let parent: NodeId = raw
-                    .parse()
-                    .map_err(|_| format!("node {id}: `{raw}` is not a node id"))?;
-                parents.push(parent);
-            }
-            _ => extra.push(child.clone()),
-        }
+    let meta = block::parse(id, children.nodes(), text).map_err(|errors| {
+        let errors: Vec<String> = errors.iter().map(ToString::to_string).collect();
+        format!("node {id}: {}", errors.join("; "))
+    })?;
+    if meta.slug.is_none() {
+        return Err(format!("node {id} has no `slug` line"));
     }
-    let slug = slug.ok_or_else(|| format!("node {id} has no `slug` line"))?;
-    let created = created.ok_or_else(|| format!("node {id} has no `created` line"))?;
-    Ok(Block {
-        meta: NodeMeta {
-            id,
-            slug: Some(slug),
-            created: Some(created),
-            tags,
-            parents,
-        },
-        extra,
-    })
-}
-
-fn only_string_arg(node: &KdlNode) -> Result<String, String> {
-    let args: Vec<_> = node
-        .entries()
-        .iter()
-        .filter(|e| e.name().is_none())
-        .collect();
-    match args.as_slice() {
-        [arg] => {
-            arg.value().as_string().map(str::to_owned).ok_or_else(|| {
-                format!("`{}` expects a quoted string argument", node.name().value())
-            })
-        }
-        _ => Err(format!(
-            "`{}` expects exactly one argument",
-            node.name().value()
-        )),
+    if meta.created.is_none() {
+        return Err(format!("node {id} has no `created` line"));
     }
+    Ok(meta)
 }
 
 #[derive(Error, Diagnostic, Debug)]
@@ -333,12 +215,12 @@ node "wopxuwkn" {
     #[test]
     fn preserves_unknown_components() {
         let mut meta = Meta::parse("viri.kdl".into(), SAMPLE).unwrap();
-        let block = meta
-            .blocks
+        let node = meta
+            .nodes
             .iter_mut()
-            .find(|b| b.meta.slug.as_deref() == Some("first-slice"))
+            .find(|m| m.slug.as_deref() == Some("first-slice"))
             .unwrap();
-        block.meta.slug = Some("renamed".to_owned());
+        node.slug = Some("renamed".to_owned());
         let text = meta.to_text();
         assert!(text.contains("slug \"renamed\""));
         assert!(text.contains("    restaurant {\n        url \"https://example.com\"\n    }"));
@@ -375,7 +257,7 @@ node "wopxuwkn" {
             ("garden \"ai\"\nnode \"qmplyuym\"\n", "has no `{ }` block"),
             (
                 "garden \"ai\"\nnode \"qmplyuym\" {\n    slug \"a\"\n    created \"2026-11-20T14:46:41Z\"\n    created \"2026-11-21T10:00:00Z\"\n}\n",
-                "two `created` lines",
+                "`created` appears twice",
             ),
             (
                 "garden \"ai\"\nnode \"qmplyuym\" {\n    slug \"a\"\n    created \"2026-11-20T14:46:41Z\"\n    parent \"nope\"\n}\n",
@@ -387,7 +269,7 @@ node "wopxuwkn" {
             ),
             (
                 "garden \"ai\"\nnode \"qmplyuym\" {\n    slug 42\n    created \"2026-11-20T14:46:41Z\"\n}\n",
-                "quoted string",
+                "expects a string",
             ),
             (
                 "garden \"ai\"\nnode \"qmplyuym\" {\n    slug \"a\"\n    created \"2026-11-20T14:46:41Z\"\n}\nnode \"qmplyuym\" {\n    slug \"b\"\n    created \"2026-11-20T14:46:41Z\"\n}\n",
@@ -466,6 +348,7 @@ mod coverage {
             created: None,
             tags: vec![],
             parents: vec![],
+            extra: vec![],
         });
         let out = meta.to_text();
         let block = out.split("node \"zzzzzzzk\"").nth(1).unwrap();

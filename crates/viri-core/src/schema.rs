@@ -1,16 +1,18 @@
 use std::collections::BTreeSet;
 
 use jiff::Timestamp;
+use kdl::KdlNode;
 
 use crate::id::NodeId;
 
-/// A validation error, located by the frontmatter field or component it
-/// concerns, such as `slug` or `parents[1]`.
+/// A validation error, located by the field or component it concerns, such
+/// as `slug` or `parents[1]`, and by its 1-based line when it has one.
 #[derive(Clone, PartialEq, Eq, Debug, thiserror::Error, miette::Diagnostic)]
-#[error("{path}: {message}")]
+#[error("{path}{}: {message}", .line.map(|n| format!(" (line {n})")).unwrap_or_default())]
 pub struct ValidationError {
     pub path: String,
     pub message: String,
+    pub line: Option<usize>,
 }
 
 impl ValidationError {
@@ -18,12 +20,20 @@ impl ValidationError {
         Self {
             path: path.into(),
             message: message.into(),
+            line: None,
+        }
+    }
+
+    pub fn at_line(self, line: usize) -> Self {
+        Self {
+            line: Some(line),
+            ..self
         }
     }
 }
 
-/// A node's metadata: its core fields plus the `tags` and `parent`
-/// components. The body is not metadata; it lives in the garden's jj repo.
+/// A node's metadata: its core fields plus its components. The body is not
+/// metadata; it lives in the garden's jj repo.
 ///
 /// `slug` and `created` are required by validation but optional here, because
 /// a node being edited can drop them from its frontmatter.
@@ -34,6 +44,8 @@ pub struct NodeMeta {
     pub created: Option<Timestamp>,
     pub tags: Vec<String>,
     pub parents: Vec<NodeId>,
+    /// Components this build doesn't know, kept so they round-trip.
+    pub extra: Vec<KdlNode>,
 }
 
 impl NodeMeta {
@@ -45,6 +57,7 @@ impl NodeMeta {
             created: Some(now()),
             tags: Vec::new(),
             parents: Vec::new(),
+            extra: Vec::new(),
         }
     }
 
@@ -115,6 +128,7 @@ mod tests {
             created: Some(now()),
             tags: vec![],
             parents: parents.iter().map(|p| p.parse().unwrap()).collect(),
+            extra: vec![],
         }
     }
 
@@ -154,6 +168,12 @@ mod tests {
                 "parents[0]: unknown node id zzzzzzzz",
             ]
         );
+    }
+
+    #[test]
+    fn located_errors_name_their_line() {
+        let error = ValidationError::new("slug", "required").at_line(3);
+        assert_eq!(error.to_string(), "slug (line 3): required");
     }
 
     #[test]

@@ -56,6 +56,29 @@ fn shortest_prefixes_resolve_back_to_their_id(tc: TestCase) {
     }
 }
 
+/// Draws an unknown component: a name no field uses, with a string
+/// argument, a numeric property, and sometimes a child.
+fn component(tc: &TestCase) -> kdl::KdlNode {
+    let name = tc.draw(gs::from_regex("[a-z]{1,8}").filter(|name: &String| {
+        !["id", "slug", "created", "tags", "parent"].contains(&name.as_str())
+    }));
+    let value = tc.draw(gs::from_regex("[ -~\t\n]{0,20}"));
+    let count = tc.draw(gs::integers::<i64>());
+    let text = format!(
+        "{name} {} count={count}{}",
+        viri_core::block::quote(&value),
+        if tc.draw(gs::booleans()) {
+            " { child #true }"
+        } else {
+            ""
+        }
+    );
+    let doc: kdl::KdlDocument = text.parse().unwrap();
+    let mut node = doc.nodes()[0].clone();
+    node.clear_format_recursive();
+    node
+}
+
 #[test]
 fn buffers_round_trip_through_render_and_parse(tc: TestCase) {
     let id = node_id(&tc);
@@ -71,6 +94,9 @@ fn buffers_round_trip_through_render_and_parse(tc: TestCase) {
         .draw(gs::vecs(id_gen()).max_size(3).unique(true))
         .into_iter()
         .collect();
+    let extra: Vec<kdl::KdlNode> = (0..tc.draw(gs::integers::<usize>().max_value(3)))
+        .map(|_| component(&tc))
+        .collect();
     let body = tc.draw(gs::from_regex("[ -~\n\t]{1,60}"));
 
     let meta = NodeMeta {
@@ -79,11 +105,17 @@ fn buffers_round_trip_through_render_and_parse(tc: TestCase) {
         created: Some(viri_core::schema::now()),
         tags,
         parents,
+        extra,
     };
     let rendered = buffer::render(&buffer::Buffer::new(meta.clone(), Some(body.clone())));
     let parsed = buffer::parse(&rendered, &id).unwrap();
     assert_eq!(parsed.meta, meta);
     assert_eq!(parsed.body.as_deref(), Some(body.as_str()));
+    assert_eq!(
+        buffer::render(&parsed),
+        rendered,
+        "rendering is a fixed point"
+    );
 }
 
 #[test]
@@ -93,19 +125,13 @@ fn a_changed_id_is_always_rejected(tc: TestCase) {
     if id == other {
         return;
     }
-    let rendered = buffer::render(&buffer::Buffer::new(
-        NodeMeta {
-            id,
-            slug: Some("x".to_owned()),
-            created: Some(viri_core::schema::now()),
-            tags: vec![],
-            parents: vec![],
-        },
-        None,
-    ));
+    let rendered = buffer::render(&buffer::Buffer::new(meta(id), None));
     let tampered = rendered.replace(&id.to_string(), &other.to_string());
     let errors = buffer::parse(&tampered, &id).unwrap_err();
-    assert!(errors.iter().any(|e| e.path == "id"), "{errors:?}");
+    assert!(
+        errors.iter().any(|e| e.path == "id" && e.line == Some(2)),
+        "{errors:?}"
+    );
 }
 
 #[test]
@@ -115,14 +141,7 @@ fn bodies_containing_frontmatter_fences_round_trip_verbatim(tc: TestCase) {
     let post = tc.draw(gs::from_regex("[a-zA-Z ,.!\n]{0,20}"));
     let body = format!("{pre}\n---\n{post}");
 
-    let meta = NodeMeta {
-        id,
-        slug: Some("fenced".to_owned()),
-        created: Some(viri_core::schema::now()),
-        tags: vec![],
-        parents: vec![],
-    };
-    let rendered = buffer::render(&buffer::Buffer::new(meta, Some(body.clone())));
+    let rendered = buffer::render(&buffer::Buffer::new(meta(id), Some(body.clone())));
     let parsed = buffer::parse(&rendered, &id).unwrap();
     assert_eq!(
         parsed.body.as_deref(),
@@ -132,120 +151,91 @@ fn bodies_containing_frontmatter_fences_round_trip_verbatim(tc: TestCase) {
 }
 
 #[test]
-fn fractional_timestamps_render_truncated_and_stay_truncated(tc: TestCase) {
+fn timestamps_round_trip_exactly(tc: TestCase) {
     let id = node_id(&tc);
     let second = tc.draw(gs::integers::<i64>().min_value(0).max_value(4_102_444_800));
-    let nanosecond = tc.draw(gs::integers::<i32>().min_value(1).max_value(999_999_999));
+    let nanosecond = tc.draw(gs::integers::<i32>().min_value(0).max_value(999_999_999));
     let created = jiff::Timestamp::new(second, nanosecond).unwrap();
-    let truncated = jiff::Timestamp::from_second(second).unwrap();
 
     let meta = NodeMeta {
-        id,
-        slug: Some("truncated".to_owned()),
         created: Some(created),
-        tags: vec![],
-        parents: vec![],
+        ..meta(id)
     };
     let rendered = buffer::render(&buffer::Buffer::new(meta, None));
     let parsed = buffer::parse(&rendered, &id).unwrap();
-    assert_eq!(parsed.meta.created, Some(truncated));
+    assert_eq!(parsed.meta.created, Some(created));
 }
 
 #[test]
-fn flow_lists_and_block_lists_parse_identically(tc: TestCase) {
+fn bare_and_quoted_strings_parse_identically(tc: TestCase) {
     let id = node_id(&tc);
+    let slug = tc.draw(gs::from_regex("[a-z][a-z0-9-]{0,8}"));
     let tags: Vec<String> = tc
         .draw(
-            gs::vecs(gs::from_regex("[a-z0-9-]{1,8}"))
+            gs::vecs(gs::from_regex("[a-z][a-z0-9-]{0,7}"))
                 .max_size(4)
                 .unique(true),
         )
         .into_iter()
         .collect();
-    let parents: Vec<String> = tc
-        .draw(
-            gs::vecs(gs::from_regex("[k-z]{8}"))
-                .min_size(1)
-                .max_size(3)
-                .unique(true),
-        )
+    let parents: Vec<NodeId> = tc
+        .draw(gs::vecs(id_gen()).max_size(3).unique(true))
         .into_iter()
         .collect();
 
-    let mut block = String::from("---\n");
-    block.push_str(&format!(
-        "id: {id}\nslug: flow-vs-block\ncreated: 2026-11-20T14:46:41Z\n"
-    ));
-    if !tags.is_empty() {
-        block.push_str(&format!("tags: [{}]\n", tags.join(", ")));
-    }
-    block.push_str(&format!("parents: [{}]\n", parents.join(", ")));
-    block.push_str("---\n");
-
-    let mut spaced = block.clone();
-    if !tags.is_empty() {
-        let flow = format!("tags: [{}]\n", tags.join(", "));
-        let block_list = format!(
-            "tags:\n{}",
-            tags.iter()
-                .map(|t| format!("  - {t}\n"))
-                .collect::<String>()
+    let frontmatter = |quote: fn(&str) -> String| {
+        let mut text = format!(
+            "---\nid {}\nslug {}\n",
+            quote(&id.to_string()),
+            quote(&slug)
         );
-        spaced = spaced.replace(&flow, &block_list);
-    }
-    {
-        let flow = format!("parents: [{}]\n", parents.join(", "));
-        let block_list = format!(
-            "parents:\n{}",
-            parents
-                .iter()
-                .map(|p| format!("  - {p}\n"))
-                .collect::<String>()
-        );
-        spaced = spaced.replace(&flow, &block_list);
-    }
-
-    let from_flow = buffer::parse(&block, &id).unwrap();
-    let from_block = buffer::parse(&spaced, &id).unwrap();
-    assert_eq!(from_flow.meta.tags, from_block.meta.tags);
-    assert_eq!(from_flow.meta.parents, from_block.meta.parents);
+        for tag in &tags {
+            text.push_str(&format!("tags {}\n", quote(tag)));
+        }
+        for parent in &parents {
+            text.push_str(&format!("parent {}\n", quote(&parent.to_string())));
+        }
+        text.push_str("---\n");
+        text
+    };
+    let bare = buffer::parse(&frontmatter(str::to_owned), &id).unwrap();
+    let quoted = buffer::parse(&frontmatter(viri_core::block::quote), &id).unwrap();
+    assert_eq!(bare.meta, quoted.meta);
 }
 
 #[test]
-fn tampered_frontmatter_is_rejected_at_the_offending_key(tc: TestCase) {
+fn tampered_frontmatter_is_rejected_at_the_offending_line(tc: TestCase) {
     let id = node_id(&tc);
-    let mut text = buffer::render(&buffer::Buffer::new(
-        NodeMeta {
-            id,
-            slug: Some("x".to_owned()),
-            created: Some(viri_core::schema::now()),
-            tags: vec![],
-            parents: vec![],
-        },
-        None,
-    ));
-    let corruption = tc.draw(gs::integers::<usize>().max_value(4));
+    let mut text = buffer::render(&buffer::Buffer::new(meta(id), None));
+    let corruption = tc.draw(gs::integers::<usize>().max_value(3));
     match corruption {
-        0 => text = text.replacen("slug:", "wrong: none", 1),
-        1 => text = text.replacen("slug: x", "slug: x\nslug: y", 1),
-        2 => {
-            text = text.replacen("---\n", "", 1);
-        }
-        _ => {
-            text = text.replacen("slug:", "tags: not-a-list\nslug:", 1);
-        }
+        0 => text = text.replacen("slug \"x\"", "slug \"x", 1),
+        1 => text = text.replacen("slug \"x\"", "slug \"x\"\nslug \"y\"", 1),
+        2 => text = text.replacen("---\n", "", 1),
+        _ => text = text.replacen("slug \"x\"", "slug \"x\"\ntags 42", 1),
     }
     let errors = buffer::parse(&text, &id).unwrap_err();
-    let expected_path = match corruption {
-        0 => "wrong",
-        1 => "slug",
-        2 => "(buffer)",
-        _ => "tags",
+    let (path, line) = match corruption {
+        0 => ("(buffer)", Some(3)),
+        1 => ("slug", Some(4)),
+        2 => ("(buffer)", None),
+        _ => ("tags[0]", Some(4)),
     };
     assert!(
-        errors.iter().any(|e| e.path == expected_path),
-        "corruption {corruption} should flag `{expected_path}`, got {errors:?}"
+        errors.iter().any(|e| e.path == path && e.line == line),
+        "corruption {corruption} should flag `{path}` at {line:?}, got {errors:?}"
     );
+}
+
+fn meta(id: NodeId) -> NodeMeta {
+    NodeMeta {
+        id,
+        slug: Some("x".to_owned()),
+        created: Some(viri_core::schema::now()),
+        tags: vec![],
+        parents: vec![],
+        extra: vec![],
+    }
 }
 
 fn id_gen() -> impl hegel::PrintableGenerator<NodeId> {

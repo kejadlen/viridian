@@ -113,7 +113,9 @@ fn show_and_edit_find_the_garden_holding_the_node() {
         .current_dir(dir.path())
         .assert()
         .success()
-        .stdout(predicates::str::contains("id: xkkkkkkk\nslug: harissa\n"));
+        .stdout(predicates::str::contains(
+            "id \"xkkkkkkk\"\nslug \"harissa\"\n",
+        ));
 
     let (dir, mut viri) = configured(&[&test, &other], "");
     viri.args(["edit", "x"])
@@ -395,12 +397,12 @@ fn garden() -> (TempDir, Utf8PathBuf) {
     (dir, root)
 }
 
-/// An "editor" that replaces the empty `slug:` line with a real slug.
+/// An "editor" that fills the empty `slug ""` line with a real slug.
 fn slug_editor(dir: &TempDir, slug: &str) -> Utf8PathBuf {
     let path = dir.path().join("fill-slug.sh");
     fs_err::write(
         &path,
-        format!("#!/bin/sh\nsed -i.bak 's/^slug:$/slug: {slug}/' \"$1\" && rm \"$1.bak\"\n"),
+        format!("#!/bin/sh\nsed -i.bak 's/^slug \"\"$/slug \"{slug}\"/' \"$1\" && rm \"$1.bak\"\n"),
     )
     .unwrap();
     let mut perms = fs_err::metadata(&path).unwrap().permissions();
@@ -444,10 +446,17 @@ fn show_prints_the_edit_buffer() {
         .arg(&root)
         .assert()
         .success()
-        .stdout(predicates::str::contains("id: zkqpmzxy\nslug: harissa\n"))
-        .stdout(predicates::str::contains("  - recipe\n"))
-        .stdout(predicates::str::contains("  - qmplyuym\n"))
-        .stdout(predicates::str::contains("Blend the chilis.\n"));
+        .stdout(concat!(
+            "---\n",
+            "id \"zkqpmzxy\"\n",
+            "slug \"harissa\"\n",
+            "created \"2026-11-21T10:00:00Z\"\n",
+            "tags \"recipe\"\n",
+            "tags \"spicy\"\n",
+            "parent \"qmplyuym\"\n",
+            "---\n",
+            "Blend the chilis.\n",
+        ));
 }
 
 #[test]
@@ -459,7 +468,7 @@ fn show_prints_only_the_frontmatter_for_a_bodiless_node() {
         .arg(&root)
         .assert()
         .success()
-        .stdout("---\nid: qmplyuym\nslug: viridian\ncreated: 2026-11-20T14:46:41Z\n---\n");
+        .stdout("---\nid \"qmplyuym\"\nslug \"viridian\"\ncreated \"2026-11-20T14:46:41Z\"\n---\n");
 }
 
 #[test]
@@ -490,7 +499,7 @@ fn new_creates_a_node_with_body_and_metadata() {
     let editor = script(
         &dir,
         "slug-and-body.sh",
-        "#!/bin/sh\nsed -i.bak 's/^slug:$/slug: sesame-noodles/' \"$1\" && rm \"$1.bak\"\nprintf 'Boil.\\n' >> \"$1\"\n",
+        "#!/bin/sh\nsed -i.bak 's/^slug \"\"$/slug sesame-noodles/' \"$1\" && rm \"$1.bak\"\nprintf 'Boil.\\n' >> \"$1\"\n",
     );
     cmd()
         .args(["new", "z"])
@@ -547,7 +556,7 @@ fn edit_renames_a_stale_slug() {
     let rename = dir.path().join("rename.sh");
     fs_err::write(
         &rename,
-        "#!/bin/sh\nsed -i.bak 's/^slug: harissa$/slug: harissa-paste/' \"$1\" && rm \"$1.bak\"\n",
+        "#!/bin/sh\nsed -i.bak 's/^slug \"harissa\"$/slug \"harissa-paste\"/' \"$1\" && rm \"$1.bak\"\n",
     )
     .unwrap();
     let mut perms = fs_err::metadata(&rename).unwrap().permissions();
@@ -677,9 +686,10 @@ fn new_reopens_the_editor_after_parse_errors() {
             "stamp=$(dirname \"$0\")/invoked\n",
             "if [ ! -f \"$stamp\" ]; then\n",
             "    touch \"$stamp\"\n",
-            "    sed -i.bak 's/^slug:$/broken line without a colon/' \"$1\" && rm \"$1.bak\"\n",
+            "    sed -i.bak 's/^slug \"\"$/slug \"unterminated/' \"$1\" && rm \"$1.bak\"\n",
             "else\n",
-            "    sed -i.bak 's/^broken line without a colon$/slug: second-round/' \"$1\" && rm \"$1.bak\"\n",
+            "    grep -q '^// viri: (buffer) (line ' \"$1\" || exit 1\n",
+            "    sed -i.bak 's/^slug \"unterminated$/slug \"second-round\"/' \"$1\" && rm \"$1.bak\"\n",
             "fi\n",
         ),
     );
@@ -700,7 +710,7 @@ fn quitting_with_parse_errors_keeps_a_recovery_file() {
     let editor = script(
         &dir,
         "break-only.sh",
-        "#!/bin/sh\nsed -i.bak 's/^slug:$/broken line/' \"$1\" && rm \"$1.bak\"\n",
+        "#!/bin/sh\nsed -i.bak 's/^slug \"\"$/slug \"broken line/' \"$1\" && rm \"$1.bak\"\n",
     );
     cmd()
         .args(["new"])
@@ -887,7 +897,7 @@ fn a_changed_but_invalid_buffer_reopens_and_recovers() {
             "stamp=$(dirname \"$0\")/invalid\n",
             "if [ ! -f \"$stamp\" ]; then\n",
             "    touch \"$stamp\"\n",
-            "    sed -i.bak 's/^slug: harissa$/slug: Not-Kebab/' \"$1\" && rm \"$1.bak\"\n",
+            "    sed -i.bak 's/^slug \"harissa\"$/slug \"Not-Kebab\"/' \"$1\" && rm \"$1.bak\"\n",
             "fi\n",
         ),
     );
@@ -958,4 +968,110 @@ fn version_prints_the_build_stamp() {
         .assert()
         .success()
         .stdout(format!("viri {}\n", env!("VIRI_VERSION")));
+}
+
+#[test]
+fn unknown_components_show_and_survive_edits() {
+    let (dir, root) = garden();
+    let meta = fs_err::read_to_string(root.join("viri.kdl"))
+        .unwrap()
+        .replace(
+            "    parent \"qmplyuym\"\n",
+            "    parent \"qmplyuym\"\n    (v2)restaurant \"mama\" seats=4 {\n        url \"https://example.com\"\n    }\n",
+        );
+    fs_err::write(root.join("viri.kdl"), &meta).unwrap();
+
+    cmd()
+        .args(["show", "z"])
+        .arg("--garden")
+        .arg(&root)
+        .assert()
+        .success()
+        .stdout(predicates::str::contains(
+            "parent \"qmplyuym\"\n(v2)restaurant \"mama\" seats=4 {\n    url \"https://example.com\"\n}\n---\n",
+        ));
+
+    let rename = script(
+        &dir,
+        "rename.sh",
+        "#!/bin/sh\nsed -i.bak 's/^slug \"harissa\"$/slug harissa-paste/' \"$1\" && rm \"$1.bak\"\n",
+    );
+    cmd()
+        .args(["edit", "z"])
+        .arg("--garden")
+        .arg(&root)
+        .env("VISUAL", &rename)
+        .assert()
+        .success();
+    assert_eq!(
+        fs_err::read_to_string(root.join("viri.kdl")).unwrap(),
+        meta.replace("slug \"harissa\"", "slug \"harissa-paste\"")
+    );
+}
+
+#[test]
+fn untouched_edits_of_every_node_leave_the_garden_byte_identical() {
+    let (dir, root) = garden();
+    let meta = fs_err::read_to_string(root.join("viri.kdl"))
+        .unwrap()
+        .replace(
+            "    created \"2026-11-20T14:46:41Z\"\n",
+            "    created \"2026-11-20T14:46:41Z\"\n    recipe {\n        ingredient \"chili\" grams=12.5\n        step \"blend\" {\n            minutes 2\n        }\n    }\n",
+        );
+    fs_err::write(root.join("viri.kdl"), &meta).unwrap();
+    let body = fs_err::read_to_string(root.join("zkqpmzxy harissa.viri")).unwrap();
+
+    for prefix in ["q", "z"] {
+        cmd()
+            .args(["edit", prefix])
+            .arg("--garden")
+            .arg(&root)
+            .env("VISUAL", noop_editor(&dir))
+            .assert()
+            .success();
+    }
+    assert_eq!(fs_err::read_to_string(root.join("viri.kdl")).unwrap(), meta);
+    assert_eq!(
+        fs_err::read_to_string(root.join("zkqpmzxy harissa.viri")).unwrap(),
+        body
+    );
+    assert!(!root.join("qmplyuym viridian.viri").exists());
+}
+
+#[test]
+fn error_comments_replace_the_previous_rounds() {
+    let (dir, root) = garden();
+    let editor = script(
+        &dir,
+        "three-rounds.sh",
+        concat!(
+            "#!/bin/sh\n",
+            "round=$(dirname \"$0\")/round\n",
+            "echo x >> \"$round\"\n",
+            "case $(wc -l < \"$round\" | tr -d ' ') in\n",
+            "    1) sed -i.bak 's/^slug \"harissa\"$/slug Bad/' \"$1\" && rm \"$1.bak\" ;;\n",
+            "    2) printf 'More.\\n' >> \"$1\" ;;\n",
+            "    *) cp \"$1\" \"$(dirname \"$0\")/third\"\n",
+            "       sed -i.bak 's/^slug Bad$/slug good/' \"$1\" && rm \"$1.bak\" ;;\n",
+            "esac\n",
+        ),
+    );
+    cmd()
+        .args(["edit", "z"])
+        .arg("--garden")
+        .arg(&root)
+        .env("VISUAL", &editor)
+        .assert()
+        .success();
+    let third = fs_err::read_to_string(dir.path().join("third")).unwrap();
+    assert!(
+        third.starts_with(concat!(
+            "---\n",
+            "// viri: 1 error(s), fix them and save again\n",
+            "// viri: slug (line 5): expected kebab-case",
+        )),
+        "{third}"
+    );
+    assert_eq!(third.matches("// viri:").count(), 2, "{third}");
+    assert!(third.lines().nth(4) == Some("slug Bad"), "{third}");
 }
