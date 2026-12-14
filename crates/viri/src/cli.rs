@@ -200,7 +200,7 @@ async fn new(explicit: Option<GardenArg>, parents: &[Prefix]) -> Result<(), miet
         meta.parents.push(garden.resolve(prefix)?);
     }
     let start = Buffer::new(meta, None);
-    let edited = editor::run(garden.root(), &garden.ids(), start, &id)?;
+    let edited = editor::run(garden.root(), garden.metas(), start, &id)?;
     garden
         .save(
             &Node {
@@ -224,7 +224,7 @@ async fn edit(gardens: &mut Gardens, prefix: &Prefix) -> Result<(), miette::Repo
     let node = garden.load(&id).await?;
     let old_slug = node.meta.slug.clone();
     let start = Buffer::new(node.meta.clone(), node.body);
-    let edited = editor::run(garden.root(), &garden.ids(), start, &id)?;
+    let edited = editor::run(garden.root(), garden.metas(), start, &id)?;
     garden
         .save(
             &Node {

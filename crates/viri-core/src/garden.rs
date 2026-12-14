@@ -85,7 +85,7 @@ impl Garden {
         verb: &str,
         old_slug: Option<&str>,
     ) -> Result<(), GardenError> {
-        let errors = node.meta.validate(&self.ids());
+        let errors = node.meta.validate(self.metas());
         if !errors.is_empty() {
             return Err(GardenError::Invalid(errors));
         }
@@ -96,6 +96,12 @@ impl Garden {
         self.meta.upsert(node.meta.clone());
         self.meta.write()?;
         Ok(())
+    }
+
+    /// Every node's metadata as a slice, for validating against the whole
+    /// garden.
+    pub fn metas(&self) -> &[NodeMeta] {
+        self.meta.as_slice()
     }
 
     /// Every node's metadata, in file order, which is creation order.

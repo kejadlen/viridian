@@ -5,10 +5,9 @@
 //! `viri.kdl` writes it, through [`viri_core::block`]. Errors go back to the
 //! user as `// viri:` comments just inside the opening fence.
 
-use std::collections::BTreeSet;
-
 use kdl::KdlDocument;
 use kdl::KdlError;
+use kdl::KdlNode;
 use viri_core::block;
 use viri_core::id::NodeId;
 use viri_core::schema::NodeMeta;
@@ -57,14 +56,14 @@ pub fn parse(text: &str, expected_id: &NodeId) -> Result<Buffer, Vec<ValidationE
 }
 
 /// Parses an edited buffer and validates its node against the garden's
-/// `known` ids, locating each validation error at its buffer line.
+/// nodes (`garden`), locating each validation error at its buffer line.
 pub fn check(
     text: &str,
     expected_id: &NodeId,
-    known: &BTreeSet<NodeId>,
+    garden: &[NodeMeta],
 ) -> Result<Buffer, Vec<ValidationError>> {
     let (buffer, frontmatter) = parse_frontmatter(text, expected_id)?;
-    let errors = buffer.meta.validate(known);
+    let errors = buffer.meta.validate(garden);
     if errors.is_empty() {
         return Ok(buffer);
     }
@@ -86,21 +85,29 @@ struct Frontmatter {
 }
 
 impl Frontmatter {
-    /// The line of the node a validation path such as `slug` or
-    /// `parents[1]` names.
+    /// The line of the node a validation path such as `slug`,
+    /// `parents[1]`, or `url.href` names.
     fn line_for(&self, path: &str) -> Option<usize> {
+        if let Some((component, field)) = path.split_once('.') {
+            let component = find(self.doc.nodes(), component, 0)?;
+            let field = find(component.children()?.nodes(), field, 0)?;
+            return Some(block::line_of(&self.source, field));
+        }
         let (field, index) = match path.strip_suffix(']').and_then(|p| p.split_once('[')) {
             Some((field, index)) => (field, index.parse::<usize>().ok()?),
             None => (path, 0),
         };
         let name = if field == "parents" { "parent" } else { field };
-        self.doc
-            .nodes()
-            .iter()
-            .filter(|node| node.name().value() == name)
-            .nth(index)
-            .map(|node| block::line_of(&self.source, node))
+        let node = find(self.doc.nodes(), name, index)?;
+        Some(block::line_of(&self.source, node))
     }
+}
+
+fn find<'a>(nodes: &'a [KdlNode], name: &str, index: usize) -> Option<&'a KdlNode> {
+    nodes
+        .iter()
+        .filter(|node| node.name().value() == name)
+        .nth(index)
 }
 
 fn parse_frontmatter(
@@ -244,6 +251,10 @@ mod tests {
             .collect()
     }
 
+    fn stub(id: &str) -> NodeMeta {
+        NodeMeta::new(id.parse().unwrap())
+    }
+
     fn meta() -> NodeMeta {
         NodeMeta {
             id: id(),
@@ -353,7 +364,7 @@ mod tests {
             "parent qmplyuym\n",
             "---\n",
         );
-        let errors: Vec<String> = check(text, &id(), &BTreeSet::new())
+        let errors: Vec<String> = check(text, &id(), &[])
             .unwrap_err()
             .iter()
             .map(ToString::to_string)
@@ -371,16 +382,28 @@ mod tests {
             check(
                 &render(&Buffer::new(meta(), None)),
                 &id(),
-                &meta().parents.into_iter().collect()
+                &[stub("qmplyuym")]
             )
             .is_ok()
         );
     }
 
     #[test]
+    fn check_locates_url_errors_at_the_href_line() {
+        let text = "---\nid zkqpmzxy\nslug a\ncreated \"2026-11-21T10:00:00Z\"\nurl {\n    href \"/relative\"\n}\n---\n";
+        let errors = check(text, &id(), &[]).unwrap_err();
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].path, "url.href");
+        assert_eq!(errors[0].line, Some(6));
+        let missing = text.replace("    href \"/relative\"\n", "");
+        let errors = check(&missing, &id(), &[]).unwrap_err();
+        assert_eq!(errors[0].to_string(), "url.href: required");
+    }
+
+    #[test]
     fn annotations_shift_lines_and_strip_back_out() {
         let text = "---\nid zkqpmzxy\nslug Bad\n---\nbody\n";
-        let errors = check(text, &id(), &BTreeSet::new()).unwrap_err();
+        let errors = check(text, &id(), &[]).unwrap_err();
         let annotated = annotate(text, &errors);
         assert_eq!(
             annotated,
@@ -397,9 +420,7 @@ mod tests {
         );
         assert_eq!(strip_annotations(&annotated), text);
         assert_eq!(
-            check(&annotated, &id(), &BTreeSet::new())
-                .unwrap_err()
-                .len(),
+            check(&annotated, &id(), &[]).unwrap_err().len(),
             2,
             "an annotated buffer still parses"
         );

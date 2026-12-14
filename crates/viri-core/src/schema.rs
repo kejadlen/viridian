@@ -2,7 +2,9 @@ use std::collections::BTreeSet;
 
 use jiff::Timestamp;
 use kdl::KdlNode;
+use url::Url;
 
+use crate::block;
 use crate::id::NodeId;
 
 /// A validation error, located by the field or component it concerns, such
@@ -61,9 +63,11 @@ impl NodeMeta {
         }
     }
 
-    /// Validates this metadata against the ids known to the garden. Returns
-    /// every violation, not just the first.
-    pub fn validate(&self, known: &BTreeSet<NodeId>) -> Vec<ValidationError> {
+    /// Validates this metadata against the garden's nodes, which may
+    /// include this node's stored version. Returns every violation, not
+    /// just the first.
+    pub fn validate(&self, garden: &[NodeMeta]) -> Vec<ValidationError> {
+        let known: BTreeSet<NodeId> = garden.iter().map(|m| m.id).collect();
         let mut errors = Vec::new();
         let slug = self.slug.as_deref().unwrap_or_default();
         if slug.is_empty() {
@@ -99,8 +103,75 @@ impl NodeMeta {
                 ));
             }
         }
+        self.validate_url(garden, &mut errors);
         errors
     }
+
+    /// Checks the `url` component, if any: one required `href` that is an
+    /// absolute http or https URL no other node in the garden uses.
+    fn validate_url(&self, garden: &[NodeMeta], errors: &mut Vec<ValidationError>) {
+        let mut components = self.extra.iter().filter(|n| n.name().value() == URL);
+        let Some(component) = components.next() else {
+            return;
+        };
+        if components.next().is_some() {
+            errors.push(ValidationError::new(URL, "`url` appears twice"));
+        }
+        let path = format!("{URL}.{HREF}");
+        let mut hrefs = component
+            .children()
+            .into_iter()
+            .flat_map(|children| children.nodes())
+            .filter(|n| n.name().value() == HREF);
+        let Some(href) = hrefs.next() else {
+            errors.push(ValidationError::new(path, "required"));
+            return;
+        };
+        if hrefs.next().is_some() {
+            errors.push(ValidationError::new(path, "`href` appears twice"));
+            return;
+        }
+        match block::field_value(href).and_then(|raw| parse_href(&raw)) {
+            Ok(url) => {
+                if garden
+                    .iter()
+                    .filter(|other| other.id != self.id)
+                    .any(|other| other.href().is_some_and(|theirs| theirs == url))
+                {
+                    errors.push(ValidationError::new(
+                        path,
+                        format!("another node already has the url {url}"),
+                    ));
+                }
+            }
+            Err(message) => errors.push(ValidationError::new(path, message)),
+        }
+    }
+
+    /// The `url` component's href, when it has a valid one.
+    fn href(&self) -> Option<Url> {
+        let component = self.extra.iter().find(|n| n.name().value() == URL)?;
+        let href = component
+            .children()?
+            .nodes()
+            .iter()
+            .find(|n| n.name().value() == HREF)?;
+        block::field_value(href)
+            .and_then(|raw| parse_href(&raw))
+            .ok()
+    }
+}
+
+const URL: &str = "url";
+const HREF: &str = "href";
+
+fn parse_href(raw: &str) -> Result<Url, String> {
+    let url = Url::parse(raw)
+        .map_err(|err| format!("`{raw}` is not an absolute http or https URL ({err})"))?;
+    if !matches!(url.scheme(), "http" | "https") || url.host().is_none() {
+        return Err(format!("`{raw}` is not an absolute http or https URL"));
+    }
+    Ok(url)
 }
 
 /// The current time, truncated to whole seconds to match the timestamps
@@ -143,7 +214,7 @@ mod tests {
 
     #[test]
     fn valid_meta_has_no_errors() {
-        let known = BTreeSet::from(["qmplyuym".parse().unwrap()]);
+        let known = [meta("qmplyuym", Some("viridian"), vec![])];
         assert!(
             meta("zkqpmzxy", Some("harissa"), vec!["qmplyuym"])
                 .validate(&known)
@@ -153,7 +224,7 @@ mod tests {
 
     #[test]
     fn collects_every_violation() {
-        let known = BTreeSet::from(["qmplyuym".parse().unwrap()]);
+        let known = [meta("qmplyuym", Some("viridian"), vec![])];
         let mut m = meta("zkqpmzxy", None, vec!["zzzzzzzz"]);
         m.created = None;
         m.tags = vec!["two words".to_owned()];
@@ -178,7 +249,7 @@ mod tests {
 
     #[test]
     fn slugs_must_be_kebab_case() {
-        let known = BTreeSet::new();
+        let known: [NodeMeta; 0] = [];
         for bad in ["Harissa", "hot sauce", "-harissa", "harissa-", "a--b"] {
             assert!(
                 !meta("zkqpmzxy", Some(bad), vec![])
@@ -187,5 +258,85 @@ mod tests {
                 "{bad} should fail validation"
             );
         }
+    }
+
+    fn with_url(mut m: NodeMeta, kdl: &str) -> NodeMeta {
+        m.extra.push(kdl.parse().unwrap());
+        m
+    }
+
+    fn url_errors(m: &NodeMeta, garden: &[NodeMeta]) -> Vec<String> {
+        m.validate(garden).iter().map(ToString::to_string).collect()
+    }
+
+    const GOOD: &str = "url { href \"https://example.com/a\" }";
+
+    #[test]
+    fn a_good_url_component_is_valid() {
+        let m = with_url(meta("zkqpmzxy", Some("a"), vec![]), GOOD);
+        assert!(url_errors(&m, &[]).is_empty());
+        // Its own stored version is not a duplicate of itself.
+        assert!(url_errors(&m, std::slice::from_ref(&m)).is_empty());
+    }
+
+    #[test]
+    fn hrefs_must_be_absolute_http_or_https() {
+        for bad in [
+            "/a/b",
+            "ftp://example.com",
+            "mailto:a@b.c",
+            "http://",
+            "not a url",
+            "",
+        ] {
+            let m = with_url(
+                meta("zkqpmzxy", Some("a"), vec![]),
+                &format!("url {{ href \"{bad}\" }}"),
+            );
+            let errors = url_errors(&m, &[]);
+            assert_eq!(errors.len(), 1, "{bad}: {errors:?}");
+            assert!(errors[0].starts_with("url.href: "), "{errors:?}");
+            assert!(errors[0].contains("absolute http or https"), "{errors:?}");
+        }
+    }
+
+    #[test]
+    fn href_is_required_and_single() {
+        for (kdl, expected) in [
+            ("url", "url.href: required"),
+            (
+                "url { href 1 }",
+                "url.href: `href` expects a string, got `1`",
+            ),
+            (
+                "url { href \"https://a.b\"; href \"https://c.d\" }",
+                "url.href: `href` appears twice",
+            ),
+        ] {
+            let m = with_url(meta("zkqpmzxy", Some("a"), vec![]), kdl);
+            assert_eq!(url_errors(&m, &[]), [expected], "{kdl}");
+        }
+    }
+
+    #[test]
+    fn a_second_url_component_is_rejected() {
+        let mut m = with_url(meta("zkqpmzxy", Some("a"), vec![]), GOOD);
+        m.extra.push(GOOD.parse().unwrap());
+        assert_eq!(url_errors(&m, &[]), ["url: `url` appears twice"]);
+    }
+
+    #[test]
+    fn another_nodes_href_is_a_duplicate_however_it_is_spelled() {
+        let other = with_url(meta("qmplyuym", Some("b"), vec![]), GOOD);
+        let mut nodeless = meta("wopxuwkn", Some("c"), vec![]);
+        nodeless.extra.push("url { href 5 }".parse().unwrap());
+        nodeless.extra.push("url".parse().unwrap());
+        let m = with_url(
+            meta("zkqpmzxy", Some("a"), vec![]),
+            "url { href \"HTTPS://Example.com/a\" }",
+        );
+        let errors = url_errors(&m, &[other, nodeless]);
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert!(errors[0].starts_with("url.href: another node already has the url"));
     }
 }

@@ -111,6 +111,10 @@ impl Meta {
         self.nodes.iter()
     }
 
+    pub fn as_slice(&self) -> &[NodeMeta] {
+        &self.nodes
+    }
+
     /// Writes the file through a tempfile and rename, so a crash mid-write
     /// can't truncate the metadata.
     pub fn write(&self) -> Result<(), MetaError> {

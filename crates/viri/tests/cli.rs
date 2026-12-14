@@ -1075,3 +1075,89 @@ fn error_comments_replace_the_previous_rounds() {
     assert_eq!(third.matches("// viri:").count(), 2, "{third}");
     assert!(third.lines().nth(4) == Some("slug Bad"), "{third}");
 }
+
+/// An "editor" that fills the empty `slug ""` line with a slug and a `url`
+/// component pointing at `href`.
+fn url_editor(dir: &TempDir, href: &str) -> Utf8PathBuf {
+    script(
+        dir,
+        "fill-url.sh",
+        &format!(
+            "#!/bin/sh\nawk '$0 == \"slug \\\"\\\"\" {{ print \"slug \\\"source\\\"\"; print \"url {{\"; print \"    href \\\"{href}\\\"\"; print \"}}\"; next }} {{ print }}' \"$1\" > \"$1.new\" && mv \"$1.new\" \"$1\"\n"
+        ),
+    )
+}
+
+const RECIPE_URL: &str =
+    "https://www.seriouseats.com/frijoles-charros-mexican-pinto-beans-bacon-recipe";
+
+#[test]
+fn a_url_only_node_saves_without_a_body_and_shows_back() {
+    let (dir, root) = garden();
+    let output = cmd()
+        .args(["new"])
+        .arg("--garden")
+        .arg(&root)
+        .env("VISUAL", url_editor(&dir, RECIPE_URL))
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let prefix = stdout.split_whitespace().next().unwrap();
+
+    let shown = cmd()
+        .args(["show", prefix])
+        .arg("--garden")
+        .arg(&root)
+        .output()
+        .unwrap();
+    let shown = String::from_utf8(shown.stdout).unwrap();
+    assert!(shown.contains("slug \"source\"\n"), "{shown}");
+    assert!(
+        shown.ends_with(&format!("url {{\n    href \"{RECIPE_URL}\"\n}}\n---\n")),
+        "{shown}"
+    );
+}
+
+#[test]
+fn a_bad_or_duplicate_href_is_rejected_at_url_href() {
+    let existing = format!(
+        "node \"lmnoprst\" {{\n    slug \"pantry\"\n    created \"2026-11-21T10:00:00Z\"\n    url {{\n        href \"{RECIPE_URL}\"\n    }}\n}}\n"
+    );
+    for (href, message) in [
+        ("/relative/path", "not an absolute http or https URL"),
+        (
+            "ftp://example.com/file",
+            "not an absolute http or https URL",
+        ),
+        ("mailto:me@example.com", "not an absolute http or https URL"),
+        ("http://", "not an absolute http or https URL"),
+        (RECIPE_URL, "another node already has the url"),
+    ] {
+        let (dir, root) = bare_garden("test", std::slice::from_ref(&existing));
+        let before = fs_err::read_to_string(root.join("viri.kdl")).unwrap();
+        cmd()
+            .args(["new"])
+            .arg("--garden")
+            .arg(&root)
+            .env("VISUAL", url_editor(&dir, href))
+            .assert()
+            .failure();
+        let recovery = root.join(".viri").join("recovery");
+        let entry = fs_err::read_dir(&recovery)
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap();
+        let saved = fs_err::read_to_string(entry.path()).unwrap();
+        let comment = saved
+            .lines()
+            .find(|line| line.starts_with("// viri: url.href (line "))
+            .unwrap_or_else(|| panic!("{href}: {saved}"));
+        assert!(comment.contains(message), "{comment}");
+        assert_eq!(
+            fs_err::read_to_string(root.join("viri.kdl")).unwrap(),
+            before
+        );
+    }
+}

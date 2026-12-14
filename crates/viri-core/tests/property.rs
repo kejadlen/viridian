@@ -168,6 +168,10 @@ fn shortest_prefixes_are_minimal(tc: TestCase) {
     }
 }
 
+fn garden_of(ids: &BTreeSet<NodeId>) -> Vec<NodeMeta> {
+    ids.iter().map(|id| NodeMeta::new(*id)).collect()
+}
+
 // --- schema -----------------------------------------------------------------
 
 #[test]
@@ -191,7 +195,7 @@ fn valid_metadata_validates_clean(tc: TestCase) {
         parents,
         extra: vec![],
     };
-    assert!(meta.validate(&ids).is_empty());
+    assert!(meta.validate(&garden_of(&ids)).is_empty());
 }
 
 #[test]
@@ -215,7 +219,7 @@ fn bad_slugs_are_flagged_at_the_slug_path(tc: TestCase) {
         parents: vec![],
         extra: vec![],
     };
-    let errors = meta.validate(&ids);
+    let errors = meta.validate(&garden_of(&ids));
     assert!(
         errors.iter().any(|e| e.path == "slug"),
         "{bad} should fail at slug, got {errors:?}"
@@ -235,7 +239,7 @@ fn bad_components_are_flagged_at_their_index(tc: TestCase) {
         parents: vec![known_id, unknown, unknown],
         extra: vec![],
     };
-    let errors = meta.validate(&known);
+    let errors = meta.validate(&garden_of(&known));
     assert!(errors.iter().any(|e| e.path == "tags[1]"), "{errors:?}");
     assert!(
         !errors.iter().any(|e| e.path == "parents[0]"),

@@ -1,6 +1,5 @@
 //! The editor loop: tempfile, `$EDITOR`, and the recovery file.
 
-use std::collections::BTreeSet;
 use std::process::Command;
 
 use camino::Utf8Path;
@@ -9,6 +8,7 @@ use miette::Diagnostic;
 use tempfile::NamedTempFile;
 use thiserror::Error;
 use viri_core::id::NodeId;
+use viri_core::schema::NodeMeta;
 
 use crate::buffer;
 
@@ -19,7 +19,7 @@ use crate::buffer;
 /// garden's `.viri/` directory and changes nothing.
 pub fn run(
     garden_root: &Utf8Path,
-    ids: &BTreeSet<NodeId>,
+    garden: &[NodeMeta],
     start: buffer::Buffer,
     expected_id: &NodeId,
 ) -> Result<buffer::Buffer, EditorError> {
@@ -32,7 +32,7 @@ pub fn run(
         let edited = fs_err::read_to_string(file.path())?;
 
         let clean = buffer::strip_annotations(&edited);
-        match buffer::check(&clean, expected_id, ids) {
+        match buffer::check(&clean, expected_id, garden) {
             Ok(parsed) => return Ok(parsed),
             // The editor round changed nothing, so the user quit without
             // fixing the errors.

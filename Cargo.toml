@@ -19,6 +19,7 @@ kdl = "6"
 miette = { version = "*", features = ["fancy"] }
 tempfile = "*"
 thiserror = "*"
+url = "2"
 viri-core = { path = "crates/viri-core" }
 
 [workspace.lints.clippy]
