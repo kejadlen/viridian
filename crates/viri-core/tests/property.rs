@@ -29,7 +29,8 @@ use viri_core::id::shortest_prefix;
 use viri_core::meta::Meta;
 use viri_core::schema::NodeMeta;
 
-const KEBAK: &str = "[a-z0-9]+(-[a-z0-9]+)*";
+// Bounded so a slug plus the id and extension fits a 255-byte file name.
+const KEBAK: &str = "[a-z0-9]{1,12}(-[a-z0-9]{1,12}){0,8}";
 
 fn nid(tc: &TestCase) -> NodeId {
     let n = tc.draw(gs::integers::<u32>());

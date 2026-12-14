@@ -103,9 +103,26 @@ impl NodeMeta {
                 ));
             }
         }
+        self.validate_unknown(garden, &mut errors);
         self.validate_url(garden, &mut errors);
         self.validate_recipe(garden, &mut errors);
         errors
+    }
+
+    /// Rejects components this build doesn't know unless the stored version
+    /// of this node already carries one of that name, which a newer build
+    /// may have written. Anything else is most likely a typo.
+    fn validate_unknown(&self, garden: &[NodeMeta], errors: &mut Vec<ValidationError>) {
+        let stored = garden.iter().find(|m| m.id == self.id);
+        for node in &self.extra {
+            let name = node.name().value();
+            if matches!(name, URL | RECIPE)
+                || stored.is_some_and(|m| m.extra.iter().any(|n| n.name().value() == name))
+            {
+                continue;
+            }
+            errors.push(ValidationError::new(name, "unknown component"));
+        }
     }
 
     /// Checks the `recipe` component, if any: an optional `source` naming a
@@ -359,6 +376,25 @@ mod tests {
                 "parents[0]: unknown node id zzzzzzzz",
             ]
         );
+    }
+
+    #[test]
+    fn unknown_components_are_rejected_unless_already_stored() {
+        let mut stored = meta("zkqpmzxy", Some("harissa"), vec![]);
+        stored.extra.push("restaurant \"mama\"".parse().unwrap());
+        let mut edited = stored.clone();
+        edited.extra.push("recpie".parse().unwrap());
+        assert_eq!(
+            edited
+                .validate(&[stored.clone()])
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>(),
+            vec!["recpie: unknown component"]
+        );
+        edited.extra.pop();
+        assert!(edited.validate(&[stored]).is_empty());
+        assert_eq!(edited.validate(&[]).len(), 1);
     }
 
     #[test]

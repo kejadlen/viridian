@@ -1010,6 +1010,38 @@ fn unknown_components_show_and_survive_edits() {
 }
 
 #[test]
+fn a_misspelled_component_reopens_the_editor_naming_it() {
+    let (dir, root) = garden();
+    let before = fs_err::read_to_string(root.join("viri.kdl")).unwrap();
+    let editor = script(
+        &dir,
+        "typo.sh",
+        concat!(
+            "#!/bin/sh\n",
+            "stamp=$(dirname \"$0\")/invoked\n",
+            "if [ ! -f \"$stamp\" ]; then\n",
+            "    touch \"$stamp\"\n",
+            "    sed -i.bak '2s/^/recpie\\n/' \"$1\" && rm \"$1.bak\"\n",
+            "else\n",
+            "    grep -q 'recpie (line 4): unknown component' \"$1\" || exit 1\n",
+            "    sed -i.bak '/recpie/d' \"$1\" && rm \"$1.bak\"\n",
+            "fi\n",
+        ),
+    );
+    cmd()
+        .args(["edit", "z"])
+        .arg("--garden")
+        .arg(&root)
+        .env("VISUAL", &editor)
+        .assert()
+        .success();
+    assert_eq!(
+        fs_err::read_to_string(root.join("viri.kdl")).unwrap(),
+        before
+    );
+}
+
+#[test]
 fn untouched_edits_of_every_node_leave_the_garden_byte_identical() {
     let (dir, root) = garden();
     let meta = fs_err::read_to_string(root.join("viri.kdl"))
