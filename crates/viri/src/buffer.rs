@@ -90,16 +90,22 @@ impl Frontmatter {
     fn line_for(&self, path: &str) -> Option<usize> {
         if let Some((component, field)) = path.split_once('.') {
             let component = find(self.doc.nodes(), component, 0)?;
-            let field = find(component.children()?.nodes(), field, 0)?;
+            let (field, index) = split_index(field)?;
+            let field = find(component.children()?.nodes(), field, index)?;
             return Some(block::line_of(&self.source, field));
         }
-        let (field, index) = match path.strip_suffix(']').and_then(|p| p.split_once('[')) {
-            Some((field, index)) => (field, index.parse::<usize>().ok()?),
-            None => (path, 0),
-        };
+        let (field, index) = split_index(path)?;
         let name = if field == "parents" { "parent" } else { field };
         let node = find(self.doc.nodes(), name, index)?;
         Some(block::line_of(&self.source, node))
+    }
+}
+
+/// Splits `parents[1]` into `("parents", 1)`; a bare name has index 0.
+fn split_index(path: &str) -> Option<(&str, usize)> {
+    match path.strip_suffix(']').and_then(|p| p.split_once('[')) {
+        Some((field, index)) => Some((field, index.parse().ok()?)),
+        None => Some((path, 0)),
     }
 }
 

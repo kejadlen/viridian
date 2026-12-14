@@ -1016,7 +1016,7 @@ fn untouched_edits_of_every_node_leave_the_garden_byte_identical() {
         .unwrap()
         .replace(
             "    created \"2026-11-20T14:46:41Z\"\n",
-            "    created \"2026-11-20T14:46:41Z\"\n    recipe {\n        ingredient \"chili\" grams=12.5\n        step \"blend\" {\n            minutes 2\n        }\n    }\n",
+            "    created \"2026-11-20T14:46:41Z\"\n    pantry {\n        ingredient \"chili\" grams=12.5\n        step \"blend\" {\n            minutes 2\n        }\n    }\n",
         );
     fs_err::write(root.join("viri.kdl"), &meta).unwrap();
     let body = fs_err::read_to_string(root.join("zkqpmzxy harissa.viri")).unwrap();
@@ -1155,6 +1155,108 @@ fn a_bad_or_duplicate_href_is_rejected_at_url_href() {
             .find(|line| line.starts_with("// viri: url.href (line "))
             .unwrap_or_else(|| panic!("{href}: {saved}"));
         assert!(comment.contains(message), "{comment}");
+        assert_eq!(
+            fs_err::read_to_string(root.join("viri.kdl")).unwrap(),
+            before
+        );
+    }
+}
+
+/// An "editor" that fills the empty `slug ""` line with a slug and the given
+/// `recipe` block lines.
+fn recipe_editor(dir: &TempDir, lines: &[&str]) -> Utf8PathBuf {
+    let mut prints = String::from("print \"slug \\\"dinner\\\"\"; print \"recipe {\";");
+    for line in lines {
+        prints.push_str(&format!(" print \"    {}\";", line.replace('"', "\\\"")));
+    }
+    prints.push_str(" print \"}\";");
+    script(
+        dir,
+        "fill-recipe.sh",
+        &format!(
+            "#!/bin/sh\nawk '$0 == \"slug \\\"\\\"\" {{ {prints} next }} {{ print }}' \"$1\" > \"$1.new\" && mv \"$1.new\" \"$1\"\n"
+        ),
+    )
+}
+
+fn recipe_garden() -> (TempDir, Utf8PathBuf) {
+    bare_garden(
+        "test",
+        &[
+            format!(
+                "node \"lmnoprst\" {{\n    slug \"source\"\n    created \"2026-11-21T10:00:00Z\"\n    url {{\n        href \"{RECIPE_URL}\"\n    }}\n}}\n"
+            ),
+            "node \"qrstuvwx\" {\n    slug \"plain\"\n    created \"2026-11-21T10:00:00Z\"\n}\n"
+                .to_owned(),
+        ],
+    )
+}
+
+#[test]
+fn a_recipe_saves_and_shows_back_unchanged() {
+    let (dir, root) = recipe_garden();
+    let lines = [
+        "source lmnoprst",
+        "yield \"8 to 12 servings\"",
+        "time active \"20 mins\"",
+        "time cook \"65 mins\"",
+    ];
+    let output = cmd()
+        .args(["new"])
+        .arg("--garden")
+        .arg(&root)
+        .env("VISUAL", recipe_editor(&dir, &lines))
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let prefix = stdout.split_whitespace().next().unwrap();
+    let shown = cmd()
+        .args(["show", prefix])
+        .arg("--garden")
+        .arg(&root)
+        .output()
+        .unwrap();
+    let shown = String::from_utf8(shown.stdout).unwrap();
+    // The writer quotes every string, so the bare `source` typed in comes back quoted.
+    let expected = "recipe {\n    source \"lmnoprst\"\n    yield \"8 to 12 servings\"\n    time \"active\" \"20 mins\"\n    time \"cook\" \"65 mins\"\n}\n---\n";
+    assert!(shown.ends_with(expected), "{shown}");
+}
+
+#[test]
+fn bad_recipe_fields_are_rejected_naming_the_field() {
+    for (lines, field) in [
+        (vec!["source zzzzzzzz"], "recipe.source (line "),
+        (vec!["source qrstuvwx"], "recipe.source (line "),
+        (vec!["yield \"\""], "recipe.yield (line "),
+        (vec!["time \"\" \"5 mins\""], "recipe.time[0] (line "),
+        (vec!["time cook \"\""], "recipe.time[0] (line "),
+        (
+            vec!["time cook \"1\"", "time cook \"2\""],
+            "recipe.time[1] (line ",
+        ),
+    ] {
+        let (dir, root) = recipe_garden();
+        let before = fs_err::read_to_string(root.join("viri.kdl")).unwrap();
+        cmd()
+            .args(["new"])
+            .arg("--garden")
+            .arg(&root)
+            .env("VISUAL", recipe_editor(&dir, &lines))
+            .assert()
+            .failure();
+        let entry = fs_err::read_dir(root.join(".viri").join("recovery"))
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap();
+        let saved = fs_err::read_to_string(entry.path()).unwrap();
+        assert!(
+            saved
+                .lines()
+                .any(|l| l.starts_with(&format!("// viri: {field}"))),
+            "{lines:?}: {saved}"
+        );
         assert_eq!(
             fs_err::read_to_string(root.join("viri.kdl")).unwrap(),
             before

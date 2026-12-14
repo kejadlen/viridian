@@ -104,7 +104,95 @@ impl NodeMeta {
             }
         }
         self.validate_url(garden, &mut errors);
+        self.validate_recipe(garden, &mut errors);
         errors
+    }
+
+    /// Checks the `recipe` component, if any: an optional `source` naming a
+    /// node with a `url`, an optional non-empty `yield`, and any number of
+    /// `time <name> <value>` entries with distinct, non-empty names and values.
+    fn validate_recipe(&self, garden: &[NodeMeta], errors: &mut Vec<ValidationError>) {
+        let mut components = self.extra.iter().filter(|n| n.name().value() == RECIPE);
+        let Some(component) = components.next() else {
+            return;
+        };
+        if components.next().is_some() {
+            errors.push(ValidationError::new(RECIPE, "`recipe` appears twice"));
+        }
+        let mut seen_source = false;
+        let mut seen_yield = false;
+        let mut names: Vec<String> = Vec::new();
+        let mut times = 0_usize;
+        for field in component
+            .children()
+            .into_iter()
+            .flat_map(|children| children.nodes())
+        {
+            match field.name().value() {
+                "source" => {
+                    if std::mem::replace(&mut seen_source, true) {
+                        errors.push(ValidationError::new(
+                            "recipe.source",
+                            "`source` appears twice",
+                        ));
+                        continue;
+                    }
+                    match block::field_value(field) {
+                        Err(message) => errors.push(ValidationError::new("recipe.source", message)),
+                        Ok(raw) => match raw.parse::<NodeId>() {
+                            Err(_) => errors.push(ValidationError::new(
+                                "recipe.source",
+                                format!("`{raw}` is not a node id"),
+                            )),
+                            Ok(id) => match garden.iter().find(|m| m.id == id) {
+                                None => errors.push(ValidationError::new(
+                                    "recipe.source",
+                                    format!("unknown node id {id}"),
+                                )),
+                                Some(node)
+                                    if !node.extra.iter().any(|n| n.name().value() == URL) =>
+                                {
+                                    errors.push(ValidationError::new(
+                                        "recipe.source",
+                                        format!("node {id} has no url component"),
+                                    ));
+                                }
+                                Some(_) => {}
+                            },
+                        },
+                    }
+                }
+                "yield" => {
+                    let path = "recipe.yield";
+                    if std::mem::replace(&mut seen_yield, true) {
+                        errors.push(ValidationError::new(path, "`yield` appears twice"));
+                    } else {
+                        match block::field_value(field) {
+                            Err(message) => errors.push(ValidationError::new(path, message)),
+                            Ok(value) if value.trim().is_empty() => {
+                                errors.push(ValidationError::new(path, "must not be empty"));
+                            }
+                            Ok(_) => {}
+                        }
+                    }
+                }
+                "time" => {
+                    let path = format!("recipe.time[{times}]");
+                    times = times.saturating_add(1);
+                    match time_entry(field) {
+                        Err(message) => errors.push(ValidationError::new(path, message)),
+                        Ok((name, _)) if names.contains(&name) => errors.push(
+                            ValidationError::new(path, format!("duplicate time name `{name}`")),
+                        ),
+                        Ok((name, _)) => names.push(name),
+                    }
+                }
+                other => errors.push(ValidationError::new(
+                    format!("recipe.{other}"),
+                    "unknown field",
+                )),
+            }
+        }
     }
 
     /// Checks the `url` component, if any: one required `href` that is an
@@ -163,7 +251,39 @@ impl NodeMeta {
 }
 
 const URL: &str = "url";
+const RECIPE: &str = "recipe";
 const HREF: &str = "href";
+
+/// A `time` entry's name and value, both non-empty strings.
+fn time_entry(node: &KdlNode) -> Result<(String, String), String> {
+    if node.children().is_some() {
+        return Err("`time` takes no `{ }` block".to_owned());
+    }
+    let mut args = node.entries().iter();
+    let (Some(name), Some(value), None) = (args.next(), args.next(), args.next()) else {
+        return Err("`time` expects a name and a value".to_owned());
+    };
+    let (Some(name), Some(value)) = (
+        name.name()
+            .is_none()
+            .then(|| name.value().as_string())
+            .flatten(),
+        value
+            .name()
+            .is_none()
+            .then(|| value.value().as_string())
+            .flatten(),
+    ) else {
+        return Err("`time` expects a name and a value, both strings".to_owned());
+    };
+    if name.trim().is_empty() {
+        return Err("time name must not be empty".to_owned());
+    }
+    if value.trim().is_empty() {
+        return Err("time value must not be empty".to_owned());
+    }
+    Ok((name.to_owned(), value.to_owned()))
+}
 
 fn parse_href(raw: &str) -> Result<Url, String> {
     let url = Url::parse(raw)
@@ -338,5 +458,101 @@ mod tests {
         let errors = url_errors(&m, &[other, nodeless]);
         assert_eq!(errors.len(), 1, "{errors:?}");
         assert!(errors[0].starts_with("url.href: another node already has the url"));
+    }
+
+    const SOURCE: &str = "url { href \"https://example.com/a\" }";
+
+    fn recipe_errors(recipe: &str, garden: &[NodeMeta]) -> Vec<String> {
+        let m = with_url(meta("zkqpmzxy", Some("a"), vec![]), recipe);
+        url_errors(&m, garden)
+    }
+
+    #[test]
+    fn a_full_recipe_is_valid() {
+        let source = with_url(meta("qmplyuym", Some("b"), vec![]), SOURCE);
+        let recipe = "recipe { source qmplyuym; yield \"8 servings\"; time active \"20 mins\"; time cook \"65 mins\" }";
+        assert!(recipe_errors(recipe, &[source]).is_empty());
+        assert!(recipe_errors("recipe", &[]).is_empty());
+    }
+
+    #[test]
+    fn a_bad_source_is_rejected_at_recipe_source() {
+        let plain = meta("qmplyuym", Some("b"), vec![]);
+        for (source, expected) in [
+            ("source zzzzzzzz", "recipe.source: unknown node id zzzzzzzz"),
+            (
+                "source qmplyuym",
+                "recipe.source: node qmplyuym has no url component",
+            ),
+            ("source nope", "recipe.source: `nope` is not a node id"),
+            (
+                "source 1",
+                "recipe.source: `source` expects a string, got `1`",
+            ),
+            (
+                "source qmplyuym; source qmplyuym",
+                "recipe.source: `source` appears twice",
+            ),
+        ] {
+            let errors = recipe_errors(
+                &format!("recipe {{ {source} }}"),
+                std::slice::from_ref(&plain),
+            );
+            assert!(errors.iter().any(|e| e == expected), "{source}: {errors:?}");
+        }
+    }
+
+    #[test]
+    fn yield_and_times_must_be_non_empty_strings() {
+        for (body, expected) in [
+            ("yield \"\"", "recipe.yield: must not be empty"),
+            ("yield 3", "recipe.yield: `yield` expects a string, got `3`"),
+            (
+                "yield \"a\"; yield \"b\"",
+                "recipe.yield: `yield` appears twice",
+            ),
+            (
+                "time \"\" \"5 mins\"",
+                "recipe.time[0]: time name must not be empty",
+            ),
+            (
+                "time cook \"\"",
+                "recipe.time[0]: time value must not be empty",
+            ),
+            (
+                "time cook",
+                "recipe.time[0]: `time` expects a name and a value",
+            ),
+            (
+                "time cook 5",
+                "recipe.time[0]: `time` expects a name and a value, both strings",
+            ),
+            (
+                "time cook \"a\" \"b\"",
+                "recipe.time[0]: `time` expects a name and a value",
+            ),
+            (
+                "time cook \"a\" { x }",
+                "recipe.time[0]: `time` takes no `{ }` block",
+            ),
+            (
+                "time cook \"a\"; time prep \"b\"; time cook \"c\"",
+                "recipe.time[2]: duplicate time name `cook`",
+            ),
+            ("servings 4", "recipe.servings: unknown field"),
+        ] {
+            assert_eq!(
+                recipe_errors(&format!("recipe {{ {body} }}"), &[]),
+                [expected],
+                "{body}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_second_recipe_component_is_rejected() {
+        let mut m = with_url(meta("zkqpmzxy", Some("a"), vec![]), "recipe");
+        m.extra.push("recipe".parse().unwrap());
+        assert_eq!(url_errors(&m, &[]), ["recipe: `recipe` appears twice"]);
     }
 }
