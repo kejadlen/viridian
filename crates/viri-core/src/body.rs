@@ -106,14 +106,16 @@ impl Bodies {
         &self.root
     }
 
-    /// Reads a node's body from the working copy, or an empty string when the
-    /// body file doesn't exist yet.
-    pub fn read_body(&self, id: &NodeId) -> Result<String, BodiesError> {
+    /// Reads a node's body from the working copy, or `None` when the node has
+    /// no body file.
+    pub fn read_body(&self, id: &NodeId) -> Result<Option<String>, BodiesError> {
         let mut paths = body_paths(&self.root, id)?;
         match paths.pop() {
-            None => Ok(String::new()),
-            Some(path) if paths.is_empty() => Ok(fs_err::read_to_string(&path)
-                .map_err(|err| BodiesError::Read { path, source: err })?),
+            None => Ok(None),
+            Some(path) if paths.is_empty() => Ok(Some(
+                fs_err::read_to_string(&path)
+                    .map_err(|err| BodiesError::Read { path, source: err })?,
+            )),
             Some(_) => Err(BodiesError::DuplicateBody { id: *id, paths }),
         }
     }
@@ -121,14 +123,14 @@ impl Bodies {
     /// Commits a node's body below `@`, as `jj new -B @` would.
     ///
     /// A stale slug gets a rename commit of its own, before the commit that
-    /// changes the content. Nothing is committed when neither the file name
-    /// nor the content changed.
+    /// changes the content. `None` content deletes the body file. Nothing is
+    /// committed when neither the file name nor the content changed.
     pub async fn write_body(
         &mut self,
         id: &NodeId,
         old_slug: Option<&str>,
         new_slug: &str,
-        content: &str,
+        content: Option<&str>,
         verb: &str,
     ) -> Result<(), BodiesError> {
         self.snapshot().await?;
@@ -151,6 +153,7 @@ impl Bodies {
 
         if let Some(old_slug) = old_slug
             && old_slug != new_slug
+            && content.is_some()
         {
             let old_path = body_repo_path(id, old_slug);
             let value = tree.path_value(&old_path).await?;
@@ -171,21 +174,41 @@ impl Bodies {
         }
 
         let new_path = body_repo_path(id, new_slug);
-        let current = file_content(&store, &tree, &new_path).await?;
-        if current.as_deref() != Some(content.as_bytes()) {
-            let file_id = store.write_file(&new_path, &mut content.as_bytes()).await?;
-            let mut builder = MergedTreeBuilder::new(tree.clone());
-            builder.set_or_remove(
-                new_path,
-                Some(TreeValue::File {
-                    id: file_id,
-                    executable: false,
-                    copy_id: CopyId::placeholder(),
-                }),
-            );
-            tree = builder.write_tree().await?;
-            let description = format!("viri: {verb} {new_slug}");
-            detached_commit(&mut tx, &mut parents, tree.clone(), description.clone()).await?;
+        match content {
+            Some(content) => {
+                let current = file_content(&store, &tree, &new_path).await?;
+                if current.as_deref() != Some(content.as_bytes()) {
+                    let file_id = store.write_file(&new_path, &mut content.as_bytes()).await?;
+                    let mut builder = MergedTreeBuilder::new(tree.clone());
+                    builder.set_or_remove(
+                        new_path,
+                        Some(TreeValue::File {
+                            id: file_id,
+                            executable: false,
+                            copy_id: CopyId::placeholder(),
+                        }),
+                    );
+                    tree = builder.write_tree().await?;
+                    let description = format!("viri: {verb} {new_slug}");
+                    detached_commit(&mut tx, &mut parents, tree.clone(), description).await?;
+                }
+            }
+            None => {
+                let mut builder = MergedTreeBuilder::new(tree.clone());
+                let mut removed = false;
+                let stale = old_slug.map(|slug| body_repo_path(id, slug));
+                for path in stale.into_iter().chain([new_path]) {
+                    if !tree.path_value(&path).await?.is_absent() {
+                        builder.set_or_remove(path, None);
+                        removed = true;
+                    }
+                }
+                if removed {
+                    tree = builder.write_tree().await?;
+                    let description = format!("viri: {verb} {new_slug}");
+                    detached_commit(&mut tx, &mut parents, tree, description).await?;
+                }
+            }
         }
 
         if parents == wc_commit.parent_ids() {

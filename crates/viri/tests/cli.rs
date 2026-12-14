@@ -386,7 +386,7 @@ fn garden() -> (TempDir, Utf8PathBuf) {
             .await
             .unwrap();
         bodies
-            .write_body(&id, None, "harissa", "Blend the chilis.\n", "new")
+            .write_body(&id, None, "harissa", Some("Blend the chilis.\n"), "new")
             .await
             .unwrap();
         bodies
@@ -451,14 +451,53 @@ fn show_prints_the_edit_buffer() {
 }
 
 #[test]
-fn new_creates_a_node_with_body_and_metadata() {
+fn show_prints_only_the_frontmatter_for_a_bodiless_node() {
+    let (_dir, root) = garden();
+    cmd()
+        .args(["show", "q"])
+        .arg("--garden")
+        .arg(&root)
+        .assert()
+        .success()
+        .stdout("---\nid: qmplyuym\nslug: viridian\ncreated: 2026-11-20T14:46:41Z\n---\n");
+}
+
+#[test]
+fn new_without_a_body_creates_no_body_file() {
     let (dir, root) = garden();
     cmd()
         .args(["new", "z"])
         .arg("--garden")
         .arg(&root)
-        .env("EDITOR", slug_editor(&dir, "sesame-noodles"))
         .env("VISUAL", slug_editor(&dir, "sesame-noodles"))
+        .assert()
+        .success();
+
+    let meta = fs_err::read_to_string(root.join("viri.kdl")).unwrap();
+    assert!(meta.contains("slug \"sesame-noodles\""), "{meta}");
+    assert!(!root.join("sesame-noodles.viri").exists());
+    let bodies = fs_err::read_dir(&root)
+        .unwrap()
+        .filter_map(Result::ok)
+        .filter(|e| e.file_name().to_string_lossy().contains("sesame"))
+        .count();
+    assert_eq!(bodies, 0);
+}
+
+#[test]
+fn new_creates_a_node_with_body_and_metadata() {
+    let (dir, root) = garden();
+    let editor = script(
+        &dir,
+        "slug-and-body.sh",
+        "#!/bin/sh\nsed -i.bak 's/^slug:$/slug: sesame-noodles/' \"$1\" && rm \"$1.bak\"\nprintf 'Boil.\\n' >> \"$1\"\n",
+    );
+    cmd()
+        .args(["new", "z"])
+        .arg("--garden")
+        .arg(&root)
+        .env("EDITOR", &editor)
+        .env("VISUAL", &editor)
         .assert()
         .success();
 

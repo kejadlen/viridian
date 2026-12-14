@@ -99,13 +99,16 @@ async fn writes_a_body_below_the_working_copy() {
     let id = nid("zkqpmzxy");
 
     bodies
-        .write_body(&id, None, "harissa", "first body\n", "new")
+        .write_body(&id, None, "harissa", Some("first body\n"), "new")
         .await
         .unwrap();
 
     let file = root.join("zkqpmzxy harissa.viri");
     assert_eq!(fs_err::read_to_string(&file).unwrap(), "first body\n");
-    assert_eq!(bodies.read_body(&id).unwrap(), "first body\n");
+    assert_eq!(
+        bodies.read_body(&id).unwrap().as_deref(),
+        Some("first body\n")
+    );
     assert_eq!(log(&bodies).await, vec!["", "viri: new harissa"]);
 }
 
@@ -114,11 +117,11 @@ async fn writes_a_changed_body_as_a_new_commit() {
     let (_dir, mut bodies) = garden().await;
     let id = nid("zkqpmzxy");
     bodies
-        .write_body(&id, None, "harissa", "one\n", "new")
+        .write_body(&id, None, "harissa", Some("one\n"), "new")
         .await
         .unwrap();
     bodies
-        .write_body(&id, Some("harissa"), "harissa", "two\n", "edit")
+        .write_body(&id, Some("harissa"), "harissa", Some("two\n"), "edit")
         .await
         .unwrap();
     assert_eq!(
@@ -132,11 +135,11 @@ async fn an_unchanged_body_writes_nothing() {
     let (_dir, mut bodies) = garden().await;
     let id = nid("zkqpmzxy");
     bodies
-        .write_body(&id, None, "harissa", "same\n", "new")
+        .write_body(&id, None, "harissa", Some("same\n"), "new")
         .await
         .unwrap();
     bodies
-        .write_body(&id, Some("harissa"), "harissa", "same\n", "edit")
+        .write_body(&id, Some("harissa"), "harissa", Some("same\n"), "edit")
         .await
         .unwrap();
     assert_eq!(log(&bodies).await, vec!["", "viri: new harissa"]);
@@ -148,11 +151,17 @@ async fn renames_a_stale_slug_in_its_own_commit() {
     let root = Utf8PathBuf::try_from(dir.path().to_owned()).unwrap();
     let id = nid("zkqpmzxy");
     bodies
-        .write_body(&id, None, "harissa", "body\n", "new")
+        .write_body(&id, None, "harissa", Some("body\n"), "new")
         .await
         .unwrap();
     bodies
-        .write_body(&id, Some("harissa"), "harissa-recipe", "body\n", "edit")
+        .write_body(
+            &id,
+            Some("harissa"),
+            "harissa-recipe",
+            Some("body\n"),
+            "edit",
+        )
         .await
         .unwrap();
 
@@ -176,14 +185,14 @@ async fn hand_edits_stay_in_the_working_copy() {
 
     // An uncommitted hand edit to another file, made after the last snapshot.
     bodies
-        .write_body(&id, None, "harissa", "viri body\n", "new")
+        .write_body(&id, None, "harissa", Some("viri body\n"), "new")
         .await
         .unwrap();
     fs_err::write(root.join("sesame noodles.md"), "hand edit\n").unwrap();
 
     let other = nid("tsrqponm");
     bodies
-        .write_body(&other, None, "sesame-noodles", "noodles\n", "new")
+        .write_body(&other, None, "sesame-noodles", Some("noodles\n"), "new")
         .await
         .unwrap();
 
@@ -204,7 +213,7 @@ async fn a_hand_edit_to_the_same_body_conflicts_in_the_working_copy() {
     let id = nid("zkqpmzxy");
 
     bodies
-        .write_body(&id, None, "harissa", "viri body\n", "new")
+        .write_body(&id, None, "harissa", Some("viri body\n"), "new")
         .await
         .unwrap();
 
@@ -212,7 +221,13 @@ async fn a_hand_edit_to_the_same_body_conflicts_in_the_working_copy() {
     fs_err::write(root.join("zkqpmzxy harissa.viri"), "hand body\n").unwrap();
 
     bodies
-        .write_body(&id, Some("harissa"), "harissa", "new viri body\n", "edit")
+        .write_body(
+            &id,
+            Some("harissa"),
+            "harissa",
+            Some("new viri body\n"),
+            "edit",
+        )
         .await
         .unwrap();
 
@@ -228,9 +243,9 @@ async fn a_hand_edit_to_the_same_body_conflicts_in_the_working_copy() {
 }
 
 #[tokio::test]
-async fn reads_a_missing_body_as_empty() {
+async fn reads_a_missing_body_as_none() {
     let (_dir, bodies) = garden().await;
-    assert_eq!(bodies.read_body(&nid("zkqpmzxy")).unwrap(), "");
+    assert_eq!(bodies.read_body(&nid("zkqpmzxy")).unwrap(), None);
 }
 
 #[tokio::test]
@@ -302,7 +317,9 @@ async fn write_fails_when_the_workspace_has_no_working_copy() {
     let mut bodies = Bodies::open_with(settings(), &root).await.unwrap();
     let id = nid("zkqpmzxy");
     assert!(matches!(
-        bodies.write_body(&id, None, "harissa", "x\n", "new").await,
+        bodies
+            .write_body(&id, None, "harissa", Some("x\n"), "new")
+            .await,
         Err(viri_core::body::BodiesError::NoWorkingCopy)
     ));
 }
@@ -315,16 +332,16 @@ async fn a_concurrent_operation_reloads_the_working_copy() {
 
     // B advances the repo and the working-copy state past A's loaded head.
     let sesame = nid("tsrqponm");
-    b.write_body(&sesame, None, "sesame-noodles", "n\n", "new")
+    b.write_body(&sesame, None, "sesame-noodles", Some("n\n"), "new")
         .await
         .unwrap();
 
     // A still writes, reloading through B's operation.
     let id = nid("zkqpmzxy");
-    a.write_body(&id, None, "harissa", "h\n", "new")
+    a.write_body(&id, None, "harissa", Some("h\n"), "new")
         .await
         .unwrap();
-    assert_eq!(a.read_body(&id).unwrap(), "h\n");
+    assert_eq!(a.read_body(&id).unwrap().as_deref(), Some("h\n"));
     assert_eq!(
         log(&a).await,
         vec!["", "viri: new harissa", "viri: new sesame-noodles"]
@@ -434,8 +451,65 @@ async fn a_stale_working_copy_refuses_to_write() {
     let mut bodies = Bodies::open_with(settings(), &root).await.unwrap();
     assert!(matches!(
         bodies
-            .write_body(&nid("zkqpmzxy"), None, "harissa", "x\n", "new")
+            .write_body(&nid("zkqpmzxy"), None, "harissa", Some("x\n"), "new")
             .await,
         Err(viri_core::body::BodiesError::Stale)
     ));
+}
+
+#[tokio::test]
+async fn clearing_a_body_deletes_its_file_in_its_own_commit() {
+    let (dir, mut bodies) = garden().await;
+    let root = Utf8PathBuf::try_from(dir.path().to_owned()).unwrap();
+    let id = nid("zkqpmzxy");
+    bodies
+        .write_body(&id, None, "harissa", Some("body\n"), "new")
+        .await
+        .unwrap();
+    bodies
+        .write_body(&id, Some("harissa"), "harissa", None, "edit")
+        .await
+        .unwrap();
+
+    assert!(!root.join("zkqpmzxy harissa.viri").exists());
+    assert_eq!(bodies.read_body(&id).unwrap(), None);
+    assert_eq!(
+        log(&bodies).await,
+        vec!["", "viri: edit harissa", "viri: new harissa"]
+    );
+}
+
+#[tokio::test]
+async fn clearing_a_body_under_a_stale_slug_deletes_the_old_file() {
+    let (dir, mut bodies) = garden().await;
+    let root = Utf8PathBuf::try_from(dir.path().to_owned()).unwrap();
+    let id = nid("zkqpmzxy");
+    bodies
+        .write_body(&id, None, "harissa", Some("body\n"), "new")
+        .await
+        .unwrap();
+    bodies
+        .write_body(&id, Some("harissa"), "harissa-recipe", None, "edit")
+        .await
+        .unwrap();
+
+    assert_eq!(bodies.read_body(&id).unwrap(), None);
+    assert!(!root.join("zkqpmzxy harissa.viri").exists());
+    assert!(!root.join("zkqpmzxy harissa-recipe.viri").exists());
+}
+
+#[tokio::test]
+async fn writing_no_body_for_a_bodiless_node_writes_nothing() {
+    let (dir, mut bodies) = garden().await;
+    let id = nid("zkqpmzxy");
+    bodies
+        .write_body(&id, None, "harissa", None, "new")
+        .await
+        .unwrap();
+    bodies
+        .write_body(&id, Some("harissa"), "harissa-recipe", None, "edit")
+        .await
+        .unwrap();
+    assert_eq!(log(&bodies).await, vec![""]);
+    assert_eq!(fs_err::read_dir(dir.path()).unwrap().count(), 1);
 }

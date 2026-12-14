@@ -64,7 +64,7 @@ async fn garden() -> (TempDir, Garden) {
     let id: NodeId = "zkqpmzxy".parse().unwrap();
     let mut bodies = Bodies::open_with(settings(), &root).await.unwrap();
     bodies
-        .write_body(&id, None, "harissa", "committed body\n", "new")
+        .write_body(&id, None, "harissa", Some("committed body\n"), "new")
         .await
         .unwrap();
     drop(bodies);
@@ -109,9 +109,9 @@ async fn a_body_pending_node_renames_through_viri() {
     // The node's slug changes while its body file doesn't exist yet; the
     // rename finds nothing to move and the content commit creates the file.
     let mut node = garden.load(&nid("tsrqponm")).await.unwrap();
-    assert_eq!(node.body, "");
+    assert_eq!(node.body, None);
     node.meta.slug = Some("body-arrived".to_owned());
-    node.body = "now it exists\n".to_owned();
+    node.body = Some("now it exists\n".to_owned());
     garden
         .save(&node, "edit", Some("pending-body"))
         .await
@@ -119,10 +119,37 @@ async fn a_body_pending_node_renames_through_viri() {
 
     assert!(root.join("tsrqponm body-arrived.viri").is_file());
     let reloaded = garden.load(&nid("tsrqponm")).await.unwrap();
-    assert_eq!(reloaded.body, "now it exists\n");
+    assert_eq!(reloaded.body.as_deref(), Some("now it exists\n"));
     assert_eq!(
         reloaded.meta.slug.as_deref(),
         Some("body-arrived"),
         "the metadata keeps up with the rename"
     );
+}
+
+#[tokio::test]
+async fn clearing_a_body_deletes_its_file() {
+    let (dir, mut garden) = garden().await;
+    let root = Utf8PathBuf::try_from(dir.path().to_owned()).unwrap();
+    let mut node = garden.load(&nid("zkqpmzxy")).await.unwrap();
+    node.body = None;
+    garden.save(&node, "edit", Some("harissa")).await.unwrap();
+
+    assert!(!root.join("zkqpmzxy harissa.viri").exists());
+    assert_eq!(garden.load(&nid("zkqpmzxy")).await.unwrap().body, None);
+}
+
+#[tokio::test]
+async fn renaming_a_bodiless_node_creates_no_file() {
+    let (dir, mut garden) = garden().await;
+    let root = Utf8PathBuf::try_from(dir.path().to_owned()).unwrap();
+    let mut node = garden.load(&nid("tsrqponm")).await.unwrap();
+    node.meta.slug = Some("renamed".to_owned());
+    garden
+        .save(&node, "edit", Some("pending-body"))
+        .await
+        .unwrap();
+
+    assert!(!root.join("tsrqponm renamed.viri").exists());
+    assert_eq!(garden.load(&nid("tsrqponm")).await.unwrap().body, None);
 }

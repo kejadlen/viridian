@@ -199,7 +199,7 @@ async fn new(explicit: Option<GardenArg>, parents: &[Prefix]) -> Result<(), miet
     for prefix in parents {
         meta.parents.push(garden.resolve(prefix)?);
     }
-    let start = Buffer::new(meta, String::new());
+    let start = Buffer::new(meta, None);
     let edited = editor::run(garden.root(), &garden.ids(), start, &id)?;
     garden
         .save(

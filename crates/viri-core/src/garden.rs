@@ -22,7 +22,7 @@ use crate::schema::ValidationError;
 #[derive(Clone, Debug)]
 pub struct Node {
     pub meta: NodeMeta,
-    pub body: String,
+    pub body: Option<String>,
 }
 
 /// An open garden: the `viri.kdl` metadata store and the jj body store.
@@ -63,8 +63,8 @@ impl Garden {
         id::resolve_prefix(prefix, &self.ids())
     }
 
-    /// Loads a node: metadata plus body. The body is empty when the body file
-    /// doesn't exist yet.
+    /// Loads a node: metadata plus body. The body is `None` when the node has no
+    /// body file.
     pub async fn load(&self, id: &NodeId) -> Result<Node, GardenError> {
         let meta = self.meta.get(id).ok_or(GardenError::UnknownNode(*id))?;
         let body = self.bodies.read_body(id)?;
@@ -91,7 +91,7 @@ impl Garden {
         }
         let slug = node.meta.slug.as_deref().unwrap_or_default();
         self.bodies
-            .write_body(&node.meta.id, old_slug, slug, &node.body, verb)
+            .write_body(&node.meta.id, old_slug, slug, node.body.as_deref(), verb)
             .await?;
         self.meta.upsert(node.meta.clone());
         self.meta.write()?;

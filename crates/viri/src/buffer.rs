@@ -10,11 +10,11 @@ use viri_core::schema::ValidationError;
 #[derive(Clone, Debug)]
 pub struct Buffer {
     pub meta: NodeMeta,
-    pub body: String,
+    pub body: Option<String>,
 }
 
 impl Buffer {
-    pub fn new(meta: NodeMeta, body: String) -> Self {
+    pub fn new(meta: NodeMeta, body: Option<String>) -> Self {
         Self { meta, body }
     }
 }
@@ -44,7 +44,9 @@ pub fn render(buffer: &Buffer) -> String {
             .collect::<Vec<_>>(),
     );
     out.push_str("---\n");
-    out.push_str(&buffer.body);
+    if let Some(body) = &buffer.body {
+        out.push_str(body);
+    }
     out
 }
 
@@ -80,7 +82,9 @@ pub fn parse(text: &str, expected_id: &NodeId) -> Result<Buffer, Vec<ValidationE
 
     let (frontmatter, body) = match text.strip_prefix("---\n") {
         Some(rest) => match rest.split_once("\n---\n") {
-            Some((frontmatter, body)) => (frontmatter, body.to_owned()),
+            Some((frontmatter, body)) => {
+                (frontmatter, Some(body.to_owned()).filter(|b| !b.is_empty()))
+            }
             None => {
                 return Err(vec![ValidationError::new(
                     "(buffer)",
@@ -270,7 +274,7 @@ mod tests {
             tags: vec![],
             parents: vec![],
         };
-        let text = render(&Buffer::new(meta, String::new()));
+        let text = render(&Buffer::new(meta, None));
         assert!(text.contains("slug:\n"), "{text}");
         assert!(text.contains("created:\n"), "{text}");
     }
@@ -312,7 +316,17 @@ mod tests {
     fn accepts_an_empty_created() {
         let parsed = parse("---\nslug: x\ncreated:\n---\nbody\n", &id()).unwrap();
         assert_eq!(parsed.meta.created, None);
-        assert_eq!(parsed.body, "body\n");
+        assert_eq!(parsed.body.as_deref(), Some("body\n"));
+    }
+
+    #[test]
+    fn nothing_after_the_closing_fence_is_no_body() {
+        let parsed = parse("---\nslug: x\n---\n", &id()).unwrap();
+        assert_eq!(parsed.body, None);
+        assert_eq!(
+            render(&parsed),
+            "---\nid: zkqpmzxy\nslug: x\ncreated:\n---\n"
+        );
     }
 
     #[test]

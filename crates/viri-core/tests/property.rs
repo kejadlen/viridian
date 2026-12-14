@@ -436,10 +436,13 @@ async fn bodies_round_trip_through_a_real_jj_repo(tc: TestCase) {
     let slug = slug(&tc);
     let content = tc.draw(gs::from_regex("[a-zA-Z0-9 ,.!?\\n]{1,80}"));
     bodies
-        .write_body(&id, None, &slug, &content, "new")
+        .write_body(&id, None, &slug, Some(&content), "new")
         .await
         .unwrap();
-    assert_eq!(bodies.read_body(&id).unwrap(), content);
+    assert_eq!(
+        bodies.read_body(&id).unwrap().as_deref(),
+        Some(content.as_str())
+    );
     assert!(
         root.join(viri_core::body::body_file_name(&id, &slug))
             .is_file()

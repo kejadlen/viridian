@@ -71,7 +71,7 @@ fn buffers_round_trip_through_render_and_parse(tc: TestCase) {
         .draw(gs::vecs(id_gen()).max_size(3).unique(true))
         .into_iter()
         .collect();
-    let body = tc.draw(gs::from_regex("[ -~\n\t]{0,60}"));
+    let body = tc.draw(gs::from_regex("[ -~\n\t]{1,60}"));
 
     let meta = NodeMeta {
         id,
@@ -80,10 +80,10 @@ fn buffers_round_trip_through_render_and_parse(tc: TestCase) {
         tags,
         parents,
     };
-    let rendered = buffer::render(&buffer::Buffer::new(meta.clone(), body.clone()));
+    let rendered = buffer::render(&buffer::Buffer::new(meta.clone(), Some(body.clone())));
     let parsed = buffer::parse(&rendered, &id).unwrap();
     assert_eq!(parsed.meta, meta);
-    assert_eq!(parsed.body, body);
+    assert_eq!(parsed.body.as_deref(), Some(body.as_str()));
 }
 
 #[test]
@@ -101,7 +101,7 @@ fn a_changed_id_is_always_rejected(tc: TestCase) {
             tags: vec![],
             parents: vec![],
         },
-        String::new(),
+        None,
     ));
     let tampered = rendered.replace(&id.to_string(), &other.to_string());
     let errors = buffer::parse(&tampered, &id).unwrap_err();
@@ -122,9 +122,13 @@ fn bodies_containing_frontmatter_fences_round_trip_verbatim(tc: TestCase) {
         tags: vec![],
         parents: vec![],
     };
-    let rendered = buffer::render(&buffer::Buffer::new(meta, body.clone()));
+    let rendered = buffer::render(&buffer::Buffer::new(meta, Some(body.clone())));
     let parsed = buffer::parse(&rendered, &id).unwrap();
-    assert_eq!(parsed.body, body, "the first fence closes the frontmatter");
+    assert_eq!(
+        parsed.body.as_deref(),
+        Some(body.as_str()),
+        "the first fence closes the frontmatter"
+    );
 }
 
 #[test]
@@ -142,7 +146,7 @@ fn fractional_timestamps_render_truncated_and_stay_truncated(tc: TestCase) {
         tags: vec![],
         parents: vec![],
     };
-    let rendered = buffer::render(&buffer::Buffer::new(meta, String::new()));
+    let rendered = buffer::render(&buffer::Buffer::new(meta, None));
     let parsed = buffer::parse(&rendered, &id).unwrap();
     assert_eq!(parsed.meta.created, Some(truncated));
 }
@@ -218,7 +222,7 @@ fn tampered_frontmatter_is_rejected_at_the_offending_key(tc: TestCase) {
             tags: vec![],
             parents: vec![],
         },
-        String::new(),
+        None,
     ));
     let corruption = tc.draw(gs::integers::<usize>().max_value(4));
     match corruption {
