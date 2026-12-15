@@ -310,6 +310,24 @@ fn a_broken_config_fails_every_command() {
 }
 
 #[test]
+fn an_unreadable_config_fails_naming_it_once() {
+    let config_home = TempDir::new().unwrap();
+    // A directory where the config file should be.
+    let config = config_home.path().join("viri").join("config.kdl");
+    fs_err::create_dir_all(&config).unwrap();
+    let stderr = failure_stderr(
+        cmd()
+            .args(["ls"])
+            .env("XDG_CONFIG_HOME", config_home.path()),
+    );
+    assert_eq!(
+        stderr.matches(config.to_str().unwrap()).count(),
+        1,
+        "{stderr}"
+    );
+}
+
+#[test]
 fn the_config_falls_back_to_home() {
     let (_garden_dir, root) = garden();
     let home = TempDir::new().unwrap();

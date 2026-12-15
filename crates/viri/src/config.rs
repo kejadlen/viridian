@@ -18,9 +18,9 @@ use camino::Utf8Path;
 use camino::Utf8PathBuf;
 use kdl::KdlDocument;
 use kdl::KdlError;
-use kdl::KdlNode;
 use miette::Diagnostic;
 use thiserror::Error;
+use viri_core::block::field_value;
 use viri_core::meta::Meta;
 use viri_core::meta::MetaError;
 
@@ -37,28 +37,24 @@ impl Config {
     /// config, so `viri` works without one. `~` expands to the home
     /// directory `std::env::home_dir` finds, if its path is UTF-8.
     pub fn load() -> Result<Config, ConfigError> {
-        let home = std::env::home_dir().and_then(|home| Utf8PathBuf::try_from(home).ok());
-        let path = xdg::BaseDirectories::with_prefix("viri")
-            .get_config_file("config.kdl")
-            .map(Utf8PathBuf::try_from)
-            .transpose()?;
-        Config::load_from(path.as_deref(), home.as_deref())
-    }
-
-    pub fn load_from(
-        path: Option<&Utf8Path>,
-        home: Option<&Utf8Path>,
-    ) -> Result<Config, ConfigError> {
-        let Some(path) = path else {
-            return Ok(Config::default());
+        let Some(path) = xdg::BaseDirectories::with_prefix("viri").get_config_file("config.kdl")
+        else {
+            // Only without any home directory, which the tests can't arrange.
+            return Ok(Config::default()); // cov-excl-line
         };
-        match fs_err::read_to_string(path) {
-            Ok(text) => Config::parse(path, &text, home),
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(Config::default()),
-            Err(err) => Err(err.into()),
-        }
+        let path = Utf8PathBuf::try_from(path)?;
+        let text = match fs_err::read_to_string(&path) {
+            Ok(text) => text,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Config::default()),
+            Err(err) => return Err(err.into()),
+        };
+        let home = std::env::home_dir().and_then(|home| Utf8PathBuf::try_from(home).ok());
+        Config::parse(&path, &text, home.as_deref())
     }
 
+    /// Parses `text`, the config at `path`, expanding `~` to `home`. Each
+    /// line must be `garden "<path>"` or `default "<name>"`, with exactly
+    /// one string argument; anything else is an error, never skipped.
     pub fn parse(
         path: &Utf8Path,
         text: &str,
@@ -77,7 +73,7 @@ impl Config {
         for node in doc.nodes() {
             match node.name().value() {
                 "garden" => {
-                    let raw = only_string_arg(node).map_err(invalid)?;
+                    let raw = field_value(node).map_err(invalid)?;
                     let root = expand(&raw, home).map_err(invalid)?;
                     if config.gardens.contains(&root) {
                         return Err(invalid(format!("garden `{raw}` is listed twice")));
@@ -88,7 +84,7 @@ impl Config {
                     if config.default.is_some() {
                         return Err(invalid("`default` appears twice".to_owned()));
                     }
-                    config.default = Some(only_string_arg(node).map_err(invalid)?);
+                    config.default = Some(field_value(node).map_err(invalid)?);
                 }
                 other => {
                     return Err(invalid(format!(
@@ -165,20 +161,6 @@ fn expand(raw: &str, home: Option<&Utf8Path>) -> Result<Utf8PathBuf, String> {
         ))
     }
 }
-
-fn only_string_arg(node: &KdlNode) -> Result<String, String> {
-    let name = node.name().value();
-    let mut args = node.entries().iter().filter(|e| e.name().is_none());
-    match (args.next(), args.next()) {
-        (Some(arg), None) => arg
-            .value()
-            .as_string()
-            .map(str::to_owned)
-            .ok_or_else(|| format!("`{name}` expects a quoted string argument")),
-        _ => Err(format!("`{name}` expects exactly one argument")),
-    }
-}
-
 #[derive(Error, Diagnostic, Debug)]
 pub enum ConfigError {
     /// camino's message already names the path.
@@ -194,11 +176,13 @@ pub enum ConfigError {
     #[diagnostic(code(viri::config::io))]
     Io(#[from] std::io::Error),
 
-    #[error("failed to parse {}", .path)]
+    /// The kdl error carries the text and the spans it points at.
+    #[error("can't read the viri config at {path}")]
     #[diagnostic(code(viri::config::parse))]
     Parse {
         path: Utf8PathBuf,
         #[source]
+        #[diagnostic_source]
         source: KdlError,
     },
 
@@ -289,11 +273,26 @@ mod tests {
             ("gardens \"/a\"\n", "unexpected node `gardens`"),
             ("garden\n", "exactly one argument"),
             ("garden \"/a\" \"/b\"\n", "exactly one argument"),
-            ("default 42\n", "quoted string"),
+            // A property is never silently dropped.
+            ("garden \"/a\" a=\"b\"\n", "exactly one argument"),
+            ("garden \"/a\" { x 1; }\n", "takes no `{ }` block"),
+            ("default 42\n", "expects a string, got `42`"),
         ] {
             let message = invalid(text);
             assert!(message.contains(expected), "{text:?}: {message}");
         }
+    }
+
+    #[test]
+    fn a_kdl_syntax_error_names_the_path_once_and_keeps_its_spans() {
+        let err = parse("garden \"unterminated").expect_err("rejected");
+        assert_eq!(err.to_string().matches(PATH).count(), 1, "{err}");
+        // The kdl error's own diagnostics, with their spans, come through.
+        let source = miette::Diagnostic::diagnostic_source(&err).expect("kdl's diagnostic");
+        assert!(
+            miette::Diagnostic::related(source).is_some_and(|mut r| r.next().is_some()),
+            "{err:?}"
+        );
     }
 
     #[test]
@@ -312,31 +311,6 @@ mod tests {
         assert!(matches!(
             parse("garden \"unterminated"),
             Err(ConfigError::Parse { .. })
-        ));
-    }
-
-    #[test]
-    fn no_config_path_means_an_empty_config() {
-        assert_eq!(Config::load_from(None, None).unwrap(), Config::default());
-    }
-
-    #[test]
-    fn a_missing_file_is_an_empty_config() {
-        let dir = tempfile::TempDir::new().unwrap();
-        let path = Utf8PathBuf::try_from(dir.path().join("config.kdl")).unwrap();
-        assert_eq!(
-            Config::load_from(Some(&path), None).unwrap(),
-            Config::default()
-        );
-    }
-
-    #[test]
-    fn an_unreadable_file_fails() {
-        let dir = tempfile::TempDir::new().unwrap();
-        let path = Utf8PathBuf::try_from(dir.path().to_owned()).unwrap();
-        assert!(matches!(
-            Config::load_from(Some(&path), None),
-            Err(ConfigError::Io(_))
         ));
     }
 

@@ -78,7 +78,8 @@ default "personal"
 | `garden "<path>"` | A garden's directory, absolute or starting with `~/`. Repeatable; each path at most once. |
 | `default "<name>"` | The garden `new` uses outside any garden. At most once. |
 
-Any other node is an error.
+Each line takes exactly one string argument, with no properties and
+no `{ }` block. Any other node is an error.
 
 ## Garden layout
 
