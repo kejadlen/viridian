@@ -44,6 +44,7 @@ Values are quoted strings, so the file is valid KDL. `slug` and
 | `viri edit <prefix>` | Opens the editor on an existing node |
 | `viri ls` | Lists each node's shortest unique id prefix, slug, and tags, writing a slug two gardens share as `<garden>/<slug>` |
 | `viri show <prefix>` | Prints a node in the edit buffer's format |
+| `viri recover <prefix>` | Reopens the buffer a failed `new` or `edit` kept, and saves it |
 
 `viri new` prints the new node's short id and slug.
 
@@ -76,14 +77,18 @@ edit <slug>`, and writes the `node` block to `viri.kdl`. A changed slug
 renames the body file in a commit of its own. `viri.kdl` stays
 uncommitted in `@`; commit it yourself with jj.
 
-If the buffer isn't valid, the editor reopens with the errors as `//
+If the buffer isn't valid, viri saves nothing and exits nonzero. It
+keeps the buffer in `.viri/recovery/<id>.viri`, with the errors as `//
 viri:` comments just below the opening `---`, each naming its field and
-line, such as `// viri: slug (line 5): required`. viri replaces them
-each round, so you don't need to delete them. Quitting without fixing
-the errors keeps the buffer in `.viri/recovery/` and changes nothing.
-A round that leaves the errors as they were counts as quitting, so a
-script that ignores the errors fails after its second round instead of
-looping.
+line, such as `// viri: slug (line 5): required`. The same errors go to
+standard error. viri runs the editor once per command and never reopens
+it on its own.
+
+`viri recover <prefix>` reopens a kept buffer in the editor. If it's
+valid, viri saves it, as an edit when the node exists and as a new node
+otherwise, and deletes the recovery file. If it's still invalid, viri
+replaces the recovery file with the new errors. You don't need to delete
+the comments; viri strips them.
 
 ## Editing without a terminal
 
@@ -108,6 +113,10 @@ VISUAL=./fill.sh EDITOR=./fill.sh SLUG=my-slug BODY=body.md \
 
 To edit a node, write the whole buffer: start from `viri show
 <prefix>`, change it, and have the script copy it over `$1`.
+
+If a scripted save fails, read the errors from standard error, then fix
+the kept buffer with a script passed to `viri recover <prefix>`, the
+same way.
 
 ## Hand edits
 

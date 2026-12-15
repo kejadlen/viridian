@@ -142,8 +142,25 @@ viri edit p
 ```
 
 Change the slug to `Cold Sesame`, with a capital and a space, then save
-and quit. Slugs have to be kebab-case, so the editor reopens with the
-error at the top:
+and quit. Slugs have to be kebab-case, so viri saves nothing and tells
+you why:
+
+```
+Error: viri::editor::invalid
+
+  × saved nothing: the buffer has 1 error(s)
+  │   slug (line 5): expected kebab-case: lowercase letters, digits, and hyphens
+  help: the buffer is kept in ~/notes/.viri/recovery/psmstrks.viri; run
+        `viri recover psmstrks` to fix it
+```
+
+Your edit isn't lost. Pick it back up:
+
+```sh
+viri recover p
+```
+
+The editor opens on your buffer, with the error at the top:
 
 ```
 ---
@@ -156,8 +173,8 @@ created "2026-12-15T04:11:46Z"
 # Sesame noodles
 ```
 
-Change the slug to `cold-sesame-noodles` and save again. You don't need
-to delete the `// viri:` lines; viri strips them itself.
+Change the slug to `cold-sesame-noodles`, then save and quit. You don't
+need to delete the `// viri:` lines; viri strips them itself.
 
 Run `ls` again. Notice that the body file has a new name,
 `psmstrks cold-sesame-noodles.viri`.
@@ -182,8 +199,9 @@ jj log
 ◆  zzzzzzzz root() 00000000
 ```
 
-viri committed every body change itself. `viri.kdl` is the one thing
-left in the working copy, so commit it:
+viri committed every body change itself. Two files are left in the
+working copy: `viri.kdl`, and a `.gitignore` that keeps `.viri/`, where
+failed saves wait, out of the repo. Commit them both:
 
 ```sh
 jj commit -m "Start the personal garden"

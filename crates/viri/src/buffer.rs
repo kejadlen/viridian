@@ -212,21 +212,29 @@ fn syntax_errors(err: &KdlError, source: &str) -> Vec<ValidationError> {
 /// KDL skips them, shifting their line numbers past the comments. A buffer
 /// that lost its opening fence gets it back.
 pub fn annotate(text: &str, errors: &[ValidationError]) -> String {
-    let shift = errors.len().saturating_add(1);
     let mut out = String::from(FENCE);
     out.push_str(&format!(
         "{MARK}{} error(s), fix them and save again\n",
         errors.len()
     ));
-    for error in errors {
-        let shifted = ValidationError {
-            line: error.line.map(|line| line.saturating_add(shift)),
-            ..error.clone()
-        };
-        out.push_str(&format!("{MARK}{shifted}\n"));
+    for error in annotated_errors(errors) {
+        out.push_str(&format!("{MARK}{error}\n"));
     }
     out.push_str(text.strip_prefix(FENCE).unwrap_or(text));
     out
+}
+
+/// `errors` with their lines moved to where [`annotate`]'s output puts
+/// them, past the comments it adds.
+pub fn annotated_errors(errors: &[ValidationError]) -> Vec<ValidationError> {
+    let shift = errors.len().saturating_add(1);
+    errors
+        .iter()
+        .map(|error| ValidationError {
+            line: error.line.map(|line| line.saturating_add(shift)),
+            ..error.clone()
+        })
+        .collect()
 }
 
 /// Removes the comments [`annotate`] added, so a buffer's line numbers are

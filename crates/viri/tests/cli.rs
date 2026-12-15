@@ -678,33 +678,112 @@ fn a_missing_editor_program_fails_loudly() {
         .stderr(predicates::str::contains("failed to start the editor"));
 }
 
+/// The garden's one kept buffer: its node id and its text.
+fn kept(root: &Utf8PathBuf) -> (String, String) {
+    let entries: Vec<_> = fs_err::read_dir(root.join(".viri").join("recovery"))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    let [entry] = entries.as_slice() else {
+        panic!("expected one kept buffer, found {}", entries.len());
+    };
+    let name = entry.file_name().into_string().unwrap();
+    let id = name.strip_suffix(".viri").unwrap().to_owned();
+    (id, fs_err::read_to_string(entry.path()).unwrap())
+}
+
+/// `viri recover <prefix>` in the garden at `root`, with `editor`.
+fn recover(root: &Utf8PathBuf, prefix: &str, editor: &Utf8PathBuf) -> assert_cmd::assert::Assert {
+    cmd()
+        .args(["recover", prefix])
+        .arg("--garden")
+        .arg(root)
+        .env("VISUAL", editor)
+        .assert()
+}
+
 #[test]
-fn new_reopens_the_editor_after_parse_errors() {
+fn recover_saves_a_kept_new_node_and_removes_its_buffer() {
     let (dir, root) = garden();
-    let editor = script(
+    let break_slug = script(
         &dir,
-        "break-then-fix.sh",
-        concat!(
-            "#!/bin/sh\n",
-            "stamp=$(dirname \"$0\")/invoked\n",
-            "if [ ! -f \"$stamp\" ]; then\n",
-            "    touch \"$stamp\"\n",
-            "    sed -i.bak 's/^slug \"\"$/slug \"unterminated/' \"$1\" && rm \"$1.bak\"\n",
-            "else\n",
-            "    grep -q '^// viri: (buffer) (line ' \"$1\" || exit 1\n",
-            "    sed -i.bak 's/^slug \"unterminated$/slug \"second-round\"/' \"$1\" && rm \"$1.bak\"\n",
-            "fi\n",
-        ),
+        "break.sh",
+        "#!/bin/sh\nsed -i.bak 's/^slug \"\"$/slug \"unterminated/' \"$1\" && rm \"$1.bak\"\n",
     );
     cmd()
         .args(["new"])
         .arg("--garden")
         .arg(&root)
-        .env("VISUAL", &editor)
+        .env("VISUAL", &break_slug)
         .assert()
-        .success();
+        .failure()
+        .stderr(predicates::str::contains("viri recover"));
+    let (id, text) = kept(&root);
+    assert!(text.contains("// viri: (buffer) (line "), "{text}");
+
+    let fix = script(
+        &dir,
+        "fix.sh",
+        "#!/bin/sh\nsed -i.bak 's/^slug \"unterminated$/slug \"recovered\"/' \"$1\" && rm \"$1.bak\"\n",
+    );
+    recover(&root, &id[..4], &fix)
+        .success()
+        .stdout(predicates::str::ends_with("recovered\n"));
     let meta = fs_err::read_to_string(root.join("viri.kdl")).unwrap();
-    assert!(meta.contains("slug \"second-round\""), "{meta}");
+    assert!(
+        meta.contains(&format!("node \"{id}\" {{\n    slug \"recovered\"")),
+        "{meta}"
+    );
+    assert_eq!(
+        fs_err::read_dir(root.join(".viri").join("recovery"))
+            .unwrap()
+            .count(),
+        0
+    );
+}
+
+#[test]
+fn recover_without_a_kept_buffer_fails() {
+    let (dir, root) = garden();
+    recover(&root, "z", &noop_editor(&dir))
+        .failure()
+        .stderr(predicates::str::contains("no kept buffer"));
+}
+
+#[test]
+fn recover_resolves_prefixes_among_kept_buffers_only() {
+    let (dir, root) = garden();
+    let recovery = root.join(".viri").join("recovery");
+    fs_err::create_dir_all(&recovery).unwrap();
+    // Files not named `<id>.viri` aren't kept buffers.
+    fs_err::write(recovery.join("notes.txt"), "").unwrap();
+    fs_err::write(recovery.join("zkkkkkkk.viri"), "").unwrap();
+    fs_err::write(recovery.join("zkkkkkkl.viri"), "").unwrap();
+    recover(&root, "zk", &noop_editor(&dir))
+        .failure()
+        .stderr(predicates::str::contains("matches several node ids"));
+    // `n` would match nothing, notes.txt included.
+    recover(&root, "n", &noop_editor(&dir))
+        .failure()
+        .stderr(predicates::str::contains("no kept buffer"));
+}
+
+#[test]
+fn unreadable_recovery_files_fail_recover() {
+    let (dir, root) = garden();
+    let recovery = root.join(".viri").join("recovery");
+    fs_err::create_dir_all(&recovery).unwrap();
+    // A directory where a kept buffer's file should be can't be read.
+    fs_err::create_dir(recovery.join("zkkkkkkk.viri")).unwrap();
+    recover(&root, "zk", &noop_editor(&dir))
+        .failure()
+        .stderr(predicates::str::contains("can't use the recovery files"));
+
+    fs_err::remove_dir_all(&recovery).unwrap();
+    fs_err::write(&recovery, "a file, not a directory").unwrap();
+    recover(&root, "zk", &noop_editor(&dir))
+        .failure()
+        .stderr(predicates::str::contains("can't use the recovery files"));
 }
 
 #[test]
@@ -734,36 +813,15 @@ fn quitting_with_parse_errors_keeps_a_recovery_file() {
     assert!(saved.contains("broken line"), "{saved}");
 }
 
-/// A script "editor" that runs `action` on the buffer each round, and
-/// fails on its fourth round so a loop that never quits fails the test
-/// instead of hanging it.
-fn stuck_editor(dir: &TempDir, action: &str) -> Utf8PathBuf {
-    script(
-        dir,
-        "stuck.sh",
-        &format!(
-            concat!(
-                "#!/bin/sh\n",
-                "rounds=$(dirname \"$0\")/rounds\n",
-                "echo >> \"$rounds\"\n",
-                "[ \"$(wc -l < \"$rounds\")\" -lt 4 ] || exit 1\n",
-                "{action}\n",
-            ),
-            action = action,
-        ),
-    )
-}
-
 #[test]
-fn an_editor_rewriting_the_same_invalid_buffer_quits_to_recovery() {
+fn an_invalid_buffer_runs_the_editor_once() {
     let (dir, root) = garden();
-    let invalid = dir.path().join("invalid.viri");
-    fs_err::write(
-        &invalid,
-        "---\nslug \"Not Kebab\"\ncreated \"2026-11-21T16:02:11Z\"\n---\n",
-    )
-    .unwrap();
-    let editor = stuck_editor(&dir, &format!("cp '{}' \"$1\"", invalid.display()));
+    // Appends to the body every time it runs, never fixing the slug.
+    let editor = script(
+        &dir,
+        "append.sh",
+        "#!/bin/sh\necho >> \"$(dirname \"$0\")/rounds\"\necho 'more body' >> \"$1\"\n",
+    );
     cmd()
         .args(["new"])
         .arg("--garden")
@@ -771,23 +829,11 @@ fn an_editor_rewriting_the_same_invalid_buffer_quits_to_recovery() {
         .env("VISUAL", &editor)
         .assert()
         .failure()
-        .stderr(predicates::str::contains("recovery"));
-}
-
-#[test]
-fn an_editor_changing_the_buffer_without_fixing_errors_quits_to_recovery() {
-    let (dir, root) = garden();
-    let editor = stuck_editor(&dir, "echo 'more body' >> \"$1\"");
-    cmd()
-        .args(["new"])
-        .arg("--garden")
-        .arg(&root)
-        .env("VISUAL", &editor)
-        .assert()
-        .failure()
-        .stderr(predicates::str::contains("recovery"));
-    let recovery = root.join(".viri").join("recovery");
-    assert_eq!(fs_err::read_dir(&recovery).unwrap().count(), 1);
+        // Line 5 of the kept buffer, below the two comments viri adds.
+        .stderr(predicates::str::contains("slug (line 5): required"));
+    let rounds = fs_err::read_to_string(dir.path().join("rounds")).unwrap();
+    assert_eq!(rounds.lines().count(), 1);
+    kept(&root);
 }
 
 #[test]
@@ -882,30 +928,25 @@ fn vi_is_the_last_resort_editor() {
 }
 
 #[test]
-fn a_buffer_that_loses_its_fence_self_heals() {
+fn a_buffer_that_loses_its_fence_is_kept_with_it_restored() {
     let (dir, root) = garden();
     let editor = script(
         &dir,
         "drop-fence.sh",
-        concat!(
-            "#!/bin/sh\n",
-            "stamp=$(dirname \"$0\")/dropped\n",
-            "if [ ! -f \"$stamp\" ]; then\n",
-            "    touch \"$stamp\"\n",
-            "    sed -i.bak '1d' \"$1\" && rm \"$1.bak\"\n",
-            "fi\n",
-        ),
+        "#!/bin/sh\nsed -i.bak '1d' \"$1\" && rm \"$1.bak\"\n",
     );
     let before = fs_err::read_to_string(root.join("viri.kdl")).unwrap();
-    // Deleting the opening fence makes the buffer unparseable; inject
-    // restores it, and the untouched second round saves the same node.
+    // Deleting the opening fence makes the buffer unparseable; the kept
+    // buffer gets the fence back, so recovering it untouched saves the
+    // same node.
     cmd()
         .args(["edit", "z"])
         .arg("--garden")
         .arg(&root)
         .env("VISUAL", &editor)
         .assert()
-        .success();
+        .failure();
+    recover(&root, "z", &noop_editor(&dir)).success();
     assert_eq!(
         fs_err::read_to_string(root.join("viri.kdl")).unwrap(),
         before
@@ -946,19 +987,12 @@ fn a_non_utf8_working_directory_fails_cleanly() {
 }
 
 #[test]
-fn a_changed_but_invalid_buffer_reopens_and_recovers() {
+fn an_invalid_edit_keeps_the_buffer_and_changes_nothing() {
     let (dir, root) = garden();
     let editor = script(
         &dir,
         "validate-fail.sh",
-        concat!(
-            "#!/bin/sh\n",
-            "stamp=$(dirname \"$0\")/invalid\n",
-            "if [ ! -f \"$stamp\" ]; then\n",
-            "    touch \"$stamp\"\n",
-            "    sed -i.bak 's/^slug \"harissa\"$/slug \"Not-Kebab\"/' \"$1\" && rm \"$1.bak\"\n",
-            "fi\n",
-        ),
+        "#!/bin/sh\nsed -i.bak 's/^slug \"harissa\"$/slug \"Not-Kebab\"/' \"$1\" && rm \"$1.bak\"\n",
     );
     cmd()
         .args(["edit", "z"])
@@ -1069,31 +1103,37 @@ fn unknown_components_show_and_survive_edits() {
 }
 
 #[test]
-fn a_misspelled_component_reopens_the_editor_naming_it() {
+fn a_misspelled_component_is_named_and_recover_fixes_it() {
     let (dir, root) = garden();
     let before = fs_err::read_to_string(root.join("viri.kdl")).unwrap();
-    let editor = script(
+    let typo = script(
         &dir,
         "typo.sh",
-        concat!(
-            "#!/bin/sh\n",
-            "stamp=$(dirname \"$0\")/invoked\n",
-            "if [ ! -f \"$stamp\" ]; then\n",
-            "    touch \"$stamp\"\n",
-            "    sed -i.bak '2s/^/recpie\\n/' \"$1\" && rm \"$1.bak\"\n",
-            "else\n",
-            "    grep -q 'recpie (line 4): unknown component' \"$1\" || exit 1\n",
-            "    sed -i.bak '/recpie/d' \"$1\" && rm \"$1.bak\"\n",
-            "fi\n",
-        ),
+        "#!/bin/sh\nsed -i.bak '2s/^/recpie\\n/' \"$1\" && rm \"$1.bak\"\n",
     );
     cmd()
         .args(["edit", "z"])
         .arg("--garden")
         .arg(&root)
-        .env("VISUAL", &editor)
+        .env("VISUAL", &typo)
         .assert()
-        .success();
+        .failure()
+        .stderr(predicates::str::contains(
+            "recpie (line 4): unknown component",
+        ));
+    let (_, text) = kept(&root);
+    assert!(
+        text.contains("// viri: recpie (line 4): unknown component"),
+        "{text}"
+    );
+
+    let fix = script(
+        &dir,
+        "fix.sh",
+        "#!/bin/sh\nsed -i.bak '/recpie/d' \"$1\" && rm \"$1.bak\"\n",
+    );
+    // An edit's recovery prints nothing, as edit doesn't.
+    recover(&root, "z", &fix).success().stdout("");
     assert_eq!(
         fs_err::read_to_string(root.join("viri.kdl")).unwrap(),
         before
@@ -1130,41 +1170,43 @@ fn untouched_edits_of_every_node_leave_the_garden_byte_identical() {
 }
 
 #[test]
-fn error_comments_replace_the_previous_rounds() {
+fn a_failed_recover_replaces_the_kept_buffer_and_its_comments() {
     let (dir, root) = garden();
-    let editor = script(
-        &dir,
-        "three-rounds.sh",
-        concat!(
-            "#!/bin/sh\n",
-            "round=$(dirname \"$0\")/round\n",
-            "echo x >> \"$round\"\n",
-            "case $(wc -l < \"$round\" | tr -d ' ') in\n",
-            "    1) sed -i.bak 's/^slug \"harissa\"$/slug Bad/' \"$1\" && rm \"$1.bak\" ;;\n",
-            "    2) sed -i.bak 's/^slug Bad$/slug \"\"/' \"$1\" && rm \"$1.bak\" ;;\n",
-            "    *) cp \"$1\" \"$(dirname \"$0\")/third\"\n",
-            "       sed -i.bak 's/^slug \"\"$/slug good/' \"$1\" && rm \"$1.bak\" ;;\n",
-            "esac\n",
-        ),
-    );
+    let sed = |name: &str, from: &str, to: &str| {
+        script(
+            &dir,
+            name,
+            &format!(
+                "#!/bin/sh\nsed -i.bak 's/^slug {from}$/slug {to}/' \"$1\" && rm \"$1.bak\"\n"
+            ),
+        )
+    };
     cmd()
         .args(["edit", "z"])
         .arg("--garden")
         .arg(&root)
-        .env("VISUAL", &editor)
+        .env("VISUAL", sed("bad.sh", "\"harissa\"", "Bad"))
         .assert()
-        .success();
-    let third = fs_err::read_to_string(dir.path().join("third")).unwrap();
+        .failure();
+    recover(&root, "z", &sed("empty.sh", "Bad", "\"\""))
+        .failure()
+        .stderr(predicates::str::contains("slug (line 5): required"));
+    let (_, text) = kept(&root);
     assert!(
-        third.starts_with(concat!(
+        text.starts_with(concat!(
             "---\n",
             "// viri: 1 error(s), fix them and save again\n",
             "// viri: slug (line 5): required\n",
         )),
-        "{third}"
+        "{text}"
     );
-    assert_eq!(third.matches("// viri:").count(), 2, "{third}");
-    assert!(third.lines().nth(4) == Some("slug \"\""), "{third}");
+    assert_eq!(text.matches("// viri:").count(), 2, "{text}");
+    assert!(text.lines().nth(4) == Some("slug \"\""), "{text}");
+
+    // The saved slug differs from the stored one, so recover renames the
+    // body file as edit would.
+    recover(&root, "z", &sed("good.sh", "\"\"", "good")).success();
+    assert!(root.join("zkqpmzxy good.viri").exists());
 }
 
 /// An "editor" that fills the empty `slug ""` line with a slug and a `url`

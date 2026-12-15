@@ -12,6 +12,7 @@ components it validates. It covers the build in this checkout. Run
 | `viri edit <prefix>` | Opens the editor on an existing node |
 | `viri ls` | Lists each node's short id, slug, and tags |
 | `viri show <prefix>` | Prints a node in the edit buffer's format |
+| `viri recover <prefix>` | Opens the editor on the buffer a failed `new` or `edit` kept, and saves it; for a new node, prints its short id and slug |
 | `viri --version` | Prints the version |
 
 `viri ls` prints one line per node, in garden order and then creation
@@ -19,7 +20,8 @@ order, as `<short id>  <slug>  #<tag> #<tag>`. A slug that more than one
 garden uses prints as `<garden>/<slug>`.
 
 Parent prefixes given to `viri new` must name nodes in the garden the
-new node goes in.
+new node goes in. The prefix given to `viri recover` resolves among the
+ids of kept buffers, not among nodes.
 
 ## Options
 
@@ -33,10 +35,10 @@ name and `./notes` is a path.
 
 ## Garden selection
 
-`ls`, `show`, and `edit` read every known garden: each garden in the
-config file, plus the enclosing garden. The enclosing garden is the
-nearest ancestor of the working directory, itself included, that holds
-a `viri.kdl`.
+`ls`, `show`, `edit`, and `recover` read every known garden: each
+garden in the config file, plus the enclosing garden. The enclosing
+garden is the nearest ancestor of the working directory, itself
+included, that holds a `viri.kdl`.
 
 `new` puts the node in the first garden from this list:
 
@@ -87,7 +89,7 @@ A garden is a directory that holds the following:
 | `viri.kdl` | The garden's name and every node's metadata |
 | `.jj/` | The jj repo that versions the bodies |
 | `<id> <slug>.viri` | A node's body, in markdown |
-| `.viri/recovery/<id>.viri` | A buffer left after quitting with errors |
+| `.viri/recovery/<id>.viri` | A buffer kept after a failed save |
 
 viri finds a body by the id before the first space in its filename. The
 slug in a filename is cosmetic. A node without a body has no body file.
@@ -118,8 +120,8 @@ writes every string value quoted.
 
 ## Edit buffer
 
-`viri new`, `viri edit`, and `viri show` use one format: KDL frontmatter
-between `---` lines, then the body.
+`viri new`, `viri edit`, `viri recover`, and `viri show` use one
+format: KDL frontmatter between `---` lines, then the body.
 
 ```
 ---
@@ -156,8 +158,17 @@ committed by viri.
 
 ### Errors
 
-When the buffer fails to parse or validate, the editor reopens with
-every error as a comment just below the opening `---`:
+viri runs the editor once per command. When the buffer fails to parse
+or validate, viri does the following:
+
+1. Writes the buffer to `.viri/recovery/<id>.viri`, replacing any
+   earlier one, with every error as a comment just below the opening
+   `---`
+2. Adds `.viri/` to the garden's `.gitignore`, if it's missing
+3. Exits with `viri::editor::invalid`, listing the errors and naming
+   the `viri recover` command
+
+It changes nothing else. A kept buffer's comments look like this:
 
 ```
 // viri: 2 error(s), fix them and save again
@@ -166,13 +177,12 @@ every error as a comment just below the opening `---`:
 ```
 
 Each error names a field path and, where it has one, its line in the
-reopened buffer. viri replaces these comments on every round.
+kept buffer. The errors on standard error carry the same lines.
 
-A round quits when the saved buffer is unchanged, or when its errors
-match the previous round's in field, message, and line. viri writes the
-buffer to `.viri/recovery/<id>.viri`, adds `.viri/` to the garden's
-`.gitignore`, changes nothing else, and exits with
-`viri::editor::quit_with_errors`.
+`viri recover` strips the comments before parsing, so they don't need
+deleting. A recovered buffer saves as an edit when its node's garden
+holds the node, and as a new node otherwise. A successful save deletes
+the kept buffer.
 
 ## Core fields
 

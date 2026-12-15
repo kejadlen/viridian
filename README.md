@@ -16,7 +16,7 @@ site, and the iOS app come later.
 - [Start a garden](docs/tutorial.md): a ten-minute tutorial, from
   building `viri` to your first entry
 - [How-to guides](docs/how-to.md): several gardens, recipes with
-  sources, recovering a buffer, and scripting viri
+  sources, fixing a failed save, and scripting viri
 - [Reference](docs/reference.md): commands, the config file, the edit
   buffer, and every component's fields and rules
 - [Concepts](docs/concepts.md): nodes, components, entries, and why

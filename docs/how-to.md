@@ -6,7 +6,7 @@ edit`. If you don't, start with the [tutorial](tutorial.md). The
 
 - [Use several gardens](#use-several-gardens)
 - [Record a recipe with its source](#record-a-recipe-with-its-source)
-- [Recover a buffer you quit with errors](#recover-a-buffer-you-quit-with-errors)
+- [Fix a save that failed](#fix-a-save-that-failed)
 - [Drive viri from a script](#drive-viri-from-a-script)
 - [Edit a body by hand](#edit-a-body-by-hand)
 
@@ -87,26 +87,38 @@ optional, so leave out the ones you don't know.
 To record a time you cooked it, create an entry under the recipe with
 `viri new <recipe-prefix>`.
 
-## Recover a buffer you quit with errors
+## Fix a save that failed
 
-When you quit the editor without fixing its errors, viri keeps the
-buffer and prints its path:
+When a buffer has errors, viri saves nothing, lists the errors, and
+keeps the buffer:
 
 ```
-× quit with 2 error(s); the buffer is in ~/notes/.viri/recovery/psmstrks.viri
+× saved nothing: the buffer has 2 error(s)
+│   slug (line 6): expected kebab-case: lowercase letters, digits, and hyphens
+│   tags[0] (line 8): tags must be single words without whitespace
+help: the buffer is kept in ~/notes/.viri/recovery/psmstrks.viri; run
+      `viri recover psmstrks` to fix it
 ```
 
-To get the edit back for an existing node:
+To pick the edit back up, run the command it names:
 
-1. Run `viri edit <prefix>` on the node.
-2. Replace the whole buffer with the recovery file's contents.
-3. Fix the errors, and save.
-4. Delete the recovery file. viri leaves it in place.
+```sh
+viri recover psmstrks
+```
 
-For a new node, there's no node to edit yet. Run `viri new` instead,
-and paste everything from the recovery file except its `id` line. The
-new node gets a new id, and an `id` line from the old buffer won't
-match it.
+Any unique prefix of the id works. The editor opens on the kept buffer
+with the errors at the top. Fix them and save. viri saves the node,
+whether it was new or an edit, and deletes the kept buffer. If errors
+remain, viri keeps the buffer again with the new errors, and you can
+run `viri recover` as many times as you need.
+
+`viri recover` saves the buffer as you left it. If you changed the same
+node some other way since the failed save, the recovered buffer
+replaces that change.
+
+To give up on a failed save instead, delete its file from
+`.viri/recovery/` in the garden. To see which saves are waiting, list
+that directory.
 
 ## Drive viri from a script
 
@@ -149,11 +161,11 @@ chmod +x put.sh
 VISUAL=./put.sh EDITOR=./put.sh BUFFER=buffer.viri viri edit psmstrks
 ```
 
-If the buffer doesn't validate, viri runs the script again on the
-buffer with its errors added as comments. When a round leaves the
-errors as they were, viri quits, keeps a recovery file, and exits
-nonzero. A script that doesn't read the errors gets one more round,
-then fails.
+viri runs the script once per command. If the buffer doesn't validate,
+viri exits nonzero, prints the errors on standard error, and keeps the
+buffer, as in [Fix a save that failed](#fix-a-save-that-failed). To
+fix it from a script, pass a script that repairs the kept buffer to
+`viri recover <prefix>` the same way.
 
 ## Edit a body by hand
 

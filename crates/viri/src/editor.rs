@@ -1,4 +1,4 @@
-//! The editor loop: tempfile, `$EDITOR`, and the recovery file.
+//! The editor round: tempfile, `$EDITOR`, and the recovery file.
 
 use std::process::Command;
 
@@ -12,48 +12,42 @@ use viri_core::schema::NodeMeta;
 use viri_core::schema::ValidationError;
 
 use crate::buffer;
+use crate::recovery;
 
-/// Runs the editor on a node until it parses and validates, or a round
-/// leaves the buffer or its errors unchanged.
+/// Runs the editor once on `text`, a node's edit buffer, and parses and
+/// validates what comes back against the garden's nodes (`garden`).
 ///
-/// Quitting with errors in the buffer keeps it in a recovery file under the
-/// garden's `.viri/` directory and changes nothing.
+/// An invalid buffer is kept, with its errors as comments, in the node's
+/// recovery file for `viri recover` to reopen, and nothing else changes.
+/// viri never reopens the editor itself, so a script standing in for an
+/// editor runs exactly once.
 pub fn run(
     garden_root: &Utf8Path,
     garden: &[NodeMeta],
-    start: buffer::Buffer,
+    text: &str,
     expected_id: &NodeId,
 ) -> Result<buffer::Buffer, EditorError> {
-    let mut text = buffer::render(&start);
-    let mut previous: Option<Vec<ValidationError>> = None;
-    loop {
-        let file = NamedTempFile::with_suffix(".viri")?;
-        fs_err::write(file.path(), &text)?;
+    let file = NamedTempFile::with_suffix(".viri")?;
+    fs_err::write(file.path(), text)?;
 
-        run_editor(file.path())?;
-        let edited = fs_err::read_to_string(file.path())?;
+    run_editor(file.path())?;
+    let edited = fs_err::read_to_string(file.path())?;
 
-        let clean = buffer::strip_annotations(&edited);
-        match buffer::check(&clean, expected_id, garden) {
-            Ok(parsed) => return Ok(parsed),
-            // The round changed nothing, or left the errors exactly as
-            // they were: the user quit without fixing them, or a script
-            // is rewriting the buffer the same way every round and would
-            // otherwise loop forever.
-            Err(errors) if edited == text || previous.as_ref() == Some(&errors) => {
-                return Err(save_recovery(
-                    garden_root,
-                    expected_id,
-                    &edited,
-                    errors.len(),
-                ));
-            }
-            Err(errors) => {
-                text = buffer::annotate(&clean, &errors);
-                previous = Some(errors);
-            }
+    let clean = buffer::strip_annotations(&edited);
+    buffer::check(&clean, expected_id, garden).map_err(|errors| {
+        let annotated = buffer::annotate(&clean, &errors);
+        match recovery::save(garden_root, expected_id, &annotated) {
+            Ok(recovery) => EditorError::Invalid {
+                recovery,
+                id: *expected_id,
+                errors: buffer::annotated_errors(&errors),
+            },
+            Err(source) => EditorError::Recovery {
+                source,
+                text: annotated,
+            },
         }
-    }
+    })
 }
 
 fn run_editor(path: &std::path::Path) -> Result<(), EditorError> {
@@ -78,33 +72,6 @@ fn run_editor(path: &std::path::Path) -> Result<(), EditorError> {
     Ok(())
 }
 
-fn save_recovery(garden_root: &Utf8Path, id: &NodeId, text: &str, errors: usize) -> EditorError {
-    let dir = garden_root.join(".viri").join("recovery");
-    let recovery = dir.join(format!("{id}.viri"));
-    let result = (|| -> std::io::Result<()> {
-        fs_err::create_dir_all(&dir)?;
-        fs_err::write(&recovery, text)?;
-        let gitignore = garden_root.join(".gitignore");
-        let existing = fs_err::read_to_string(&gitignore).unwrap_or_default();
-        if !existing.lines().any(|line| line.trim() == ".viri/") {
-            let mut updated = existing;
-            if !updated.is_empty() && !updated.ends_with('\n') {
-                updated.push('\n');
-            }
-            updated.push_str(".viri/\n");
-            fs_err::write(&gitignore, updated)?;
-        } // cov-excl-line -- a closing-brace region the compiler never counts; the Ok(()) below carries it
-        Ok(())
-    })();
-    match result {
-        Ok(()) => EditorError::QuitWithErrors { recovery, errors },
-        Err(source) => EditorError::Recovery {
-            source,
-            text: text.to_owned(),
-        },
-    }
-}
-
 #[derive(Error, Diagnostic, Debug)]
 pub enum EditorError {
     #[error("no editor to run: $VISUAL and $EDITOR are empty")]
@@ -126,14 +93,19 @@ pub enum EditorError {
     #[diagnostic(code(viri::editor::exited))]
     Exited(std::process::ExitStatus),
 
-    #[error("quit with {errors} error(s); the buffer is in {recovery}")]
-    #[diagnostic(
-        code(viri::editor::quit_with_errors),
-        help("edit the recovery file by hand or paste it back into `viri edit`")
+    #[error(
+        "saved nothing: the buffer has {} error(s){}",
+        errors.len(),
+        errors.iter().map(|error| format!("\n  {error}")).collect::<String>()
     )]
-    QuitWithErrors {
+    #[diagnostic(
+        code(viri::editor::invalid),
+        help("the buffer is kept in {recovery}; run `viri recover {id}` to fix it")
+    )]
+    Invalid {
         recovery: Utf8PathBuf,
-        errors: usize,
+        id: NodeId,
+        errors: Vec<ValidationError>,
     },
 
     #[error("could not write the recovery file")]
