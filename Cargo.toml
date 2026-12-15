@@ -29,11 +29,3 @@ expect_used = "warn"
 panic = "warn"
 indexing_slicing = "warn"
 arithmetic_side_effects = "warn"
-
-# The container this builds in has 1GB of RAM; full debuginfo makes the
-# linker OOM.
-[profile.dev]
-debug = false
-
-[profile.test]
-debug = false

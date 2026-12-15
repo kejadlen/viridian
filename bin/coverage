@@ -18,16 +18,15 @@ main() {
     export CARGO_TARGET_DIR="$TARGET_DIR"
     # Absolute: test binaries may run with a different working directory.
     export LLVM_PROFILE_FILE="$PWD/$TARGET_DIR/profraw/%p-%m.profraw"
-    # The workspace disables dev/test debuginfo for the 1GB build
-    # container; line mapping needs line tables back for the instrumented
-    # build — full debuginfo OOMs the compiler on some dependency crates.
+    # Line mapping needs only line tables, and full debuginfo makes the
+    # instrumented links heavier still.
     export CARGO_PROFILE_DEV_DEBUG=line-tables-only
     export CARGO_PROFILE_TEST_DEBUG=line-tables-only
 
     rm -rf "$TARGET_DIR"
-    # One rustc at a time: instrumented builds with debuginfo exceed the
-    # 1GB container's memory in parallel. Override for roomier machines.
-    cargo test --workspace --quiet -j"${VIRI_COVERAGE_JOBS:-1}"
+    # BFD ld gets OOM-killed linking instrumented binaries four at a time in
+    # the 4GB container; two fit. Override for roomier machines.
+    cargo test --workspace --quiet -j"${VIRI_COVERAGE_JOBS:-2}"
 
     local excl_line='cov-excl-line|unreachable!'
     local excl_start='cov-excl-start'
