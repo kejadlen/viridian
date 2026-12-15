@@ -384,10 +384,17 @@ async fn read_body_fails_when_two_files_claim_one_node() {
     let root = Utf8PathBuf::try_from(dir.path().to_owned()).unwrap();
     fs_err::write(root.join("zkqpmzxy one.viri"), "one").unwrap();
     fs_err::write(root.join("zkqpmzxy two.viri"), "two").unwrap();
-    assert!(matches!(
-        bodies.read_body(&nid("zkqpmzxy")),
-        Err(viri_core::body::BodiesError::DuplicateBody { .. })
-    ));
+    let err = bodies.read_body(&nid("zkqpmzxy")).unwrap_err();
+    assert!(
+        matches!(err, viri_core::body::BodiesError::DuplicateBody { .. }),
+        "{err:?}"
+    );
+    assert_eq!(
+        err.to_string(),
+        format!(
+            "node zkqpmzxy has several body files: {root}/zkqpmzxy one.viri, {root}/zkqpmzxy two.viri"
+        ),
+    );
 }
 
 #[tokio::test]

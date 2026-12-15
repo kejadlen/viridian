@@ -111,11 +111,11 @@ impl Bodies {
     /// Reads a node's body from the working copy, or `None` when the node has
     /// no body file.
     pub fn read_body(&self, id: &NodeId) -> Result<Option<String>, BodiesError> {
-        let mut paths = body_paths(&self.root, id)?;
-        match paths.pop() {
-            None => Ok(None),
-            Some(path) if paths.is_empty() => Ok(Some(fs_err::read_to_string(&path)?)),
-            Some(_) => Err(BodiesError::DuplicateBody { id: *id, paths }),
+        let paths = body_paths(&self.root, id)?;
+        match paths.as_slice() {
+            [] => Ok(None),
+            [path] => Ok(Some(fs_err::read_to_string(path)?)),
+            _ => Err(BodiesError::DuplicateBody { id: *id, paths }),
         }
     }
 
