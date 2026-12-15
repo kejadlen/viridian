@@ -168,7 +168,8 @@ every error as a comment just below the opening `---`:
 Each error names a field path and, where it has one, its line in the
 reopened buffer. viri replaces these comments on every round.
 
-Saving without changing the reopened buffer quits. viri writes the
+A round quits when the saved buffer is unchanged, or when its errors
+match the previous round's in field, message, and line. viri writes the
 buffer to `.viri/recovery/<id>.viri`, adds `.viri/` to the garden's
 `.gitignore`, changes nothing else, and exits with
 `viri::editor::quit_with_errors`.

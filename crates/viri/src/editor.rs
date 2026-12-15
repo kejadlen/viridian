@@ -9,11 +9,12 @@ use tempfile::NamedTempFile;
 use thiserror::Error;
 use viri_core::id::NodeId;
 use viri_core::schema::NodeMeta;
+use viri_core::schema::ValidationError;
 
 use crate::buffer;
 
-/// Runs the editor on a node until it parses and validates, or the user
-/// quits without fixing the errors.
+/// Runs the editor on a node until it parses and validates, or a round
+/// leaves the buffer or its errors unchanged.
 ///
 /// Quitting with errors in the buffer keeps it in a recovery file under the
 /// garden's `.viri/` directory and changes nothing.
@@ -24,6 +25,7 @@ pub fn run(
     expected_id: &NodeId,
 ) -> Result<buffer::Buffer, EditorError> {
     let mut text = buffer::render(&start);
+    let mut previous: Option<Vec<ValidationError>> = None;
     loop {
         let file = NamedTempFile::with_suffix(".viri")?;
         fs_err::write(file.path(), &text)?;
@@ -34,9 +36,11 @@ pub fn run(
         let clean = buffer::strip_annotations(&edited);
         match buffer::check(&clean, expected_id, garden) {
             Ok(parsed) => return Ok(parsed),
-            // The editor round changed nothing, so the user quit without
-            // fixing the errors.
-            Err(errors) if edited == text => {
+            // The round changed nothing, or left the errors exactly as
+            // they were: the user quit without fixing them, or a script
+            // is rewriting the buffer the same way every round and would
+            // otherwise loop forever.
+            Err(errors) if edited == text || previous.as_ref() == Some(&errors) => {
                 return Err(save_recovery(
                     garden_root,
                     expected_id,
@@ -44,7 +48,10 @@ pub fn run(
                     errors.len(),
                 ));
             }
-            Err(errors) => text = buffer::annotate(&clean, &errors),
+            Err(errors) => {
+                text = buffer::annotate(&clean, &errors);
+                previous = Some(errors);
+            }
         }
     }
 }

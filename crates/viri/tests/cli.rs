@@ -734,6 +734,62 @@ fn quitting_with_parse_errors_keeps_a_recovery_file() {
     assert!(saved.contains("broken line"), "{saved}");
 }
 
+/// A script "editor" that runs `action` on the buffer each round, and
+/// fails on its fourth round so a loop that never quits fails the test
+/// instead of hanging it.
+fn stuck_editor(dir: &TempDir, action: &str) -> Utf8PathBuf {
+    script(
+        dir,
+        "stuck.sh",
+        &format!(
+            concat!(
+                "#!/bin/sh\n",
+                "rounds=$(dirname \"$0\")/rounds\n",
+                "echo >> \"$rounds\"\n",
+                "[ \"$(wc -l < \"$rounds\")\" -lt 4 ] || exit 1\n",
+                "{action}\n",
+            ),
+            action = action,
+        ),
+    )
+}
+
+#[test]
+fn an_editor_rewriting_the_same_invalid_buffer_quits_to_recovery() {
+    let (dir, root) = garden();
+    let invalid = dir.path().join("invalid.viri");
+    fs_err::write(
+        &invalid,
+        "---\nslug \"Not Kebab\"\ncreated \"2026-11-21T16:02:11Z\"\n---\n",
+    )
+    .unwrap();
+    let editor = stuck_editor(&dir, &format!("cp '{}' \"$1\"", invalid.display()));
+    cmd()
+        .args(["new"])
+        .arg("--garden")
+        .arg(&root)
+        .env("VISUAL", &editor)
+        .assert()
+        .failure()
+        .stderr(predicates::str::contains("recovery"));
+}
+
+#[test]
+fn an_editor_changing_the_buffer_without_fixing_errors_quits_to_recovery() {
+    let (dir, root) = garden();
+    let editor = stuck_editor(&dir, "echo 'more body' >> \"$1\"");
+    cmd()
+        .args(["new"])
+        .arg("--garden")
+        .arg(&root)
+        .env("VISUAL", &editor)
+        .assert()
+        .failure()
+        .stderr(predicates::str::contains("recovery"));
+    let recovery = root.join(".viri").join("recovery");
+    assert_eq!(fs_err::read_dir(&recovery).unwrap().count(), 1);
+}
+
 #[test]
 fn a_recovery_failure_reports_the_lost_buffer() {
     let (dir, root) = garden();
@@ -1085,9 +1141,9 @@ fn error_comments_replace_the_previous_rounds() {
             "echo x >> \"$round\"\n",
             "case $(wc -l < \"$round\" | tr -d ' ') in\n",
             "    1) sed -i.bak 's/^slug \"harissa\"$/slug Bad/' \"$1\" && rm \"$1.bak\" ;;\n",
-            "    2) printf 'More.\\n' >> \"$1\" ;;\n",
+            "    2) sed -i.bak 's/^slug Bad$/slug \"\"/' \"$1\" && rm \"$1.bak\" ;;\n",
             "    *) cp \"$1\" \"$(dirname \"$0\")/third\"\n",
-            "       sed -i.bak 's/^slug Bad$/slug good/' \"$1\" && rm \"$1.bak\" ;;\n",
+            "       sed -i.bak 's/^slug \"\"$/slug good/' \"$1\" && rm \"$1.bak\" ;;\n",
             "esac\n",
         ),
     );
@@ -1103,12 +1159,12 @@ fn error_comments_replace_the_previous_rounds() {
         third.starts_with(concat!(
             "---\n",
             "// viri: 1 error(s), fix them and save again\n",
-            "// viri: slug (line 5): expected kebab-case",
+            "// viri: slug (line 5): required\n",
         )),
         "{third}"
     );
     assert_eq!(third.matches("// viri:").count(), 2, "{third}");
-    assert!(third.lines().nth(4) == Some("slug Bad"), "{third}");
+    assert!(third.lines().nth(4) == Some("slug \"\""), "{third}");
 }
 
 /// An "editor" that fills the empty `slug ""` line with a slug and a `url`

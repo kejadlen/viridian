@@ -124,7 +124,6 @@ For example, to record a node whose body is in `body.md`:
 cat > fill.sh <<'EOF'
 #!/bin/sh
 set -eu
-grep -q '^// viri:' "$1" && exit 0
 sed "s/^slug \"\"\$/slug \"$SLUG\"/" "$1" > "$1.tmp"
 cat "$BODY" >> "$1.tmp"
 mv "$1.tmp" "$1"
@@ -144,20 +143,17 @@ file viri passes:
 viri show psmstrks | sed 's/^tags "dinner"$/tags "lunch"/' > buffer.viri
 cat > put.sh <<'EOF'
 #!/bin/sh
-set -eu
-grep -q '^// viri:' "$1" && exit 0
 cp "$BUFFER" "$1"
 EOF
 chmod +x put.sh
 VISUAL=./put.sh EDITOR=./put.sh BUFFER=buffer.viri viri edit psmstrks
 ```
 
-Both scripts start with the same `grep` line, and both need it. If the
-buffer doesn't validate, viri runs the script again on the buffer with
-its errors added. viri only quits when that buffer comes back
-unchanged. Without the guard, `put.sh` writes the same invalid text
-every round and `fill.sh` appends the body again every round, and viri
-never stops.
+If the buffer doesn't validate, viri runs the script again on the
+buffer with its errors added as comments. When a round leaves the
+errors as they were, viri quits, keeps a recovery file, and exits
+nonzero. A script that doesn't read the errors gets one more round,
+then fails.
 
 ## Edit a body by hand
 

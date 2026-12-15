@@ -81,6 +81,9 @@ viri:` comments just below the opening `---`, each naming its field and
 line, such as `// viri: slug (line 5): required`. viri replaces them
 each round, so you don't need to delete them. Quitting without fixing
 the errors keeps the buffer in `.viri/recovery/` and changes nothing.
+A round that leaves the errors as they were counts as quitting, so a
+script that ignores the errors fails after its second round instead of
+looping.
 
 ## Editing without a terminal
 
