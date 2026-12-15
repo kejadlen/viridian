@@ -34,9 +34,10 @@ pub struct Config {
 
 impl Config {
     /// Loads the config from its XDG location. A missing file is an empty
-    /// config, so `viri` works without one.
+    /// config, so `viri` works without one. `~` expands to the home
+    /// directory `std::env::home_dir` finds, if its path is UTF-8.
     pub fn load() -> Result<Config, ConfigError> {
-        let home = env_var("HOME")?.map(Utf8PathBuf::from);
+        let home = std::env::home_dir().and_then(|home| Utf8PathBuf::try_from(home).ok());
         let path = xdg::BaseDirectories::with_prefix("viri")
             .get_config_file("config.kdl")
             .map(Utf8PathBuf::try_from)
@@ -147,18 +148,14 @@ impl Config {
     }
 }
 
-/// An environment variable, with empty treated as unset.
-fn env_var(name: &'static str) -> Result<Option<String>, ConfigError> {
-    match std::env::var(name) {
-        Ok(value) if value.is_empty() => Ok(None),
-        Ok(value) => Ok(Some(value)),
-        Err(std::env::VarError::NotPresent) => Ok(None),
-        Err(std::env::VarError::NotUnicode(_)) => Err(ConfigError::NonUtf8Env { name }),
-    }
-}
-
 fn expand(raw: &str, home: Option<&Utf8Path>) -> Result<Utf8PathBuf, String> {
-    let home = || home.ok_or_else(|| format!("garden `{raw}` needs $HOME, which is unset"));
+    let home = || {
+        home.ok_or_else(|| {
+            format!(
+                "garden `{raw}` starts with `~`, but viri can't find a home directory with a UTF-8 path; use an absolute path"
+            )
+        })
+    };
     if raw == "~" {
         return home().map(Utf8Path::to_owned);
     }
@@ -190,10 +187,6 @@ fn only_string_arg(node: &KdlNode) -> Result<String, String> {
 
 #[derive(Error, Diagnostic, Debug)]
 pub enum ConfigError {
-    #[error("${name} is not valid UTF-8")]
-    #[diagnostic(code(viri::config::non_utf8_env))]
-    NonUtf8Env { name: &'static str },
-
     #[error("the viri config's path, {path}, is not valid UTF-8")]
     #[diagnostic(
         code(viri::config::non_utf8_path),
@@ -315,7 +308,10 @@ mod tests {
     fn tilde_needs_home() {
         for text in ["garden \"~/notes\"\n", "garden \"~\"\n"] {
             let err = Config::parse(PATH.into(), text, None).expect_err("rejected");
-            assert!(err.to_string().contains("needs $HOME"), "{err}");
+            assert!(
+                err.to_string().contains("can't find a home directory"),
+                "{err}"
+            );
         }
     }
 

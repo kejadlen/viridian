@@ -278,7 +278,7 @@ check links yet.
 | `EDITOR` | The editor when `VISUAL` is unset |
 | `XDG_CONFIG_HOME` | The base directory of the config file |
 | `XDG_STATE_HOME` | The base directory of the [state directory](#state-directory) |
-| `HOME` | Expands `~/` in the config, and locates the config and state directories when their `XDG_` variables are unset |
+| `HOME` | The home directory, which `~/` in the config expands to and which holds the config and state directories when their `XDG_` variables are unset. When it's unset, viri uses the home directory from the user database. |
 
 With neither `VISUAL` nor `EDITOR` set, viri runs `vi`. viri commits
 with the name and email from jj's user config.

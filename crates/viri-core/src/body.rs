@@ -379,7 +379,7 @@ fn load_settings() -> Result<UserSettings, BodiesError> {
         }
     }
 
-    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+    let home = std::env::home_dir();
     UserSettings::from_config_and_home_dir(config, home).map_err(BodiesError::ConfigGet)
 }
 

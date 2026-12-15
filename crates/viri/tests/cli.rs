@@ -345,32 +345,6 @@ fn a_non_utf8_xdg_config_home_fails() {
 }
 
 #[test]
-fn viri_runs_without_home() {
-    let (_dir, root) = garden();
-    cmd()
-        .args(["ls"])
-        .arg("--garden")
-        .arg(&root)
-        .env_remove("HOME")
-        .assert()
-        .success()
-        .stdout(predicates::str::contains("harissa"));
-}
-
-#[test]
-fn a_non_utf8_home_fails() {
-    use std::os::unix::ffi::OsStrExt as _;
-    let dir = TempDir::new().unwrap();
-    cmd()
-        .args(["ls"])
-        .current_dir(dir.path())
-        .env("HOME", std::ffi::OsStr::from_bytes(b"/bad-\xff"))
-        .assert()
-        .failure()
-        .stderr(predicates::str::contains("$HOME is not valid UTF-8"));
-}
-
-#[test]
 fn a_garden_value_with_a_slash_is_a_path() {
     let (_garden_dir, root) = garden();
     let parent = root.parent().unwrap();
