@@ -51,6 +51,8 @@ use jj_lib::workspace::DefaultWorkspaceLoaderFactory;
 use jj_lib::workspace::Workspace;
 use jj_lib::workspace::WorkspaceLoaderFactory as _;
 use miette::Diagnostic;
+use std::path::Path;
+use std::path::PathBuf;
 use thiserror::Error;
 
 use crate::id::NodeId;
@@ -367,10 +369,9 @@ fn load_settings() -> Result<UserSettings, BodiesError> {
     }
     config.add_layer(env);
 
-    for path in user_config_paths() {
-        if path.exists() {
-            let layer = ConfigLayer::load_from_file(ConfigSource::User, path.into_std_path_buf())?;
-            config.add_layer(layer);
+    for path in user_config_paths().map_err(BodiesError::JjConfigFiles)? {
+        if present(&path).map_err(BodiesError::JjConfigFiles)? {
+            config.add_layer(ConfigLayer::load_from_file(ConfigSource::User, path)?);
         }
     }
 
@@ -397,33 +398,47 @@ fn username() -> String {
 
 /// jj's user config files: `$JJ_CONFIG` alone, or else `config.toml` and
 /// `conf.d/*.toml` in `$JJ_CONFIG_DIR` or the XDG config directory's `jj`.
-/// A directory that isn't UTF-8 has no files viri can name.
-fn user_config_paths() -> Vec<Utf8PathBuf> {
-    if let Ok(path) = std::env::var("JJ_CONFIG") {
-        return vec![Utf8PathBuf::from(path)];
+/// Paths stay `PathBuf`s, since jj-lib reads them and needs no UTF-8.
+fn user_config_paths() -> std::io::Result<Vec<PathBuf>> {
+    if let Some(path) = std::env::var_os("JJ_CONFIG") {
+        return Ok(vec![PathBuf::from(path)]);
     }
+    // No directory at all means no home directory, so no files.
     std::env::var_os("JJ_CONFIG_DIR")
-        .map(std::path::PathBuf::from)
+        .map(PathBuf::from)
         .or_else(|| xdg::BaseDirectories::with_prefix("jj").get_config_home())
-        .and_then(|dir| Utf8PathBuf::try_from(dir).ok())
-        .map(config_files_in)
-        .unwrap_or_default()
+        .map_or(Ok(Vec::new()), |dir| config_files_in(&dir))
 }
 
-/// `config.toml`, then `conf.d`'s `.toml` files in name order.
-fn config_files_in(dir: Utf8PathBuf) -> Vec<Utf8PathBuf> {
+/// `config.toml`, then `conf.d`'s `.toml` files in name order. A missing
+/// `conf.d` has no files; any other trouble reading it is an error, so
+/// viri never commits with a different identity than jj would.
+fn config_files_in(dir: &Path) -> std::io::Result<Vec<PathBuf>> {
     let mut paths = vec![dir.join("config.toml")];
-    let mut confd: Vec<Utf8PathBuf> = match fs_err::read_dir(dir.join("conf.d")) {
-        Ok(entries) => entries
-            .filter_map(Result::ok)
-            .filter_map(|e| Utf8PathBuf::try_from(e.path()).ok())
-            .filter(|p| p.extension().is_some_and(|e| e == "toml"))
-            .collect(),
-        Err(_) => vec![],
+    let entries = match fs_err::read_dir(dir.join("conf.d")) {
+        Ok(entries) => entries,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(paths),
+        Err(err) => return Err(err),
     };
+    let mut confd = Vec::new();
+    for entry in entries {
+        let path = entry?.path();
+        if path.extension().is_some_and(|e| e == "toml") {
+            confd.push(path);
+        }
+    }
     confd.sort();
     paths.extend(confd);
-    paths
+    Ok(paths)
+}
+
+/// Whether a config file is there, with any error but "not found" kept.
+fn present(path: &Path) -> std::io::Result<bool> {
+    match fs_err::metadata(path) {
+        Ok(_) => Ok(true),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(err) => Err(err),
+    }
 }
 
 #[derive(Error, Diagnostic, Debug)]
@@ -455,6 +470,14 @@ pub enum BodiesError {
     #[error("failed to load jj config")]
     #[diagnostic(code(viri_core::body::config))]
     Config(#[from] ConfigLoadError),
+
+    /// fs_err's message already names the path.
+    #[error("can't find jj's user config files")]
+    #[diagnostic(
+        code(viri_core::body::jj_config_files),
+        help("viri reads jj's config for the identity it commits with")
+    )]
+    JjConfigFiles(#[source] std::io::Error),
 
     #[error("failed to read a jj config value")]
     #[diagnostic(code(viri_core::body::config_value))]
@@ -521,9 +544,21 @@ mod tests {
         let _guard = ENV.lock().unwrap();
         set_env("JJ_CONFIG", Some("/tmp/one-config.toml"));
         assert_eq!(
-            user_config_paths(),
-            vec![Utf8PathBuf::from("/tmp/one-config.toml")]
+            user_config_paths().unwrap(),
+            vec![PathBuf::from("/tmp/one-config.toml")]
         );
+        set_env("JJ_CONFIG", None);
+    }
+
+    #[test]
+    fn a_non_utf8_jj_config_is_still_used() {
+        let _guard = ENV.lock().unwrap();
+        let bad = std::ffi::OsStr::from_bytes(b"/bad-\xff.toml");
+        // Safe under the ENV mutex, as in set_env.
+        unsafe {
+            std::env::set_var("JJ_CONFIG", bad);
+        }
+        assert_eq!(user_config_paths().unwrap(), vec![PathBuf::from(bad)]);
         set_env("JJ_CONFIG", None);
     }
 
@@ -533,15 +568,15 @@ mod tests {
         set_env("JJ_CONFIG", None);
         set_env("JJ_CONFIG_DIR", Some("/tmp/jj-config"));
         assert_eq!(
-            user_config_paths(),
-            vec![Utf8PathBuf::from("/tmp/jj-config/config.toml")]
+            user_config_paths().unwrap(),
+            vec![PathBuf::from("/tmp/jj-config/config.toml")]
         );
         set_env("JJ_CONFIG_DIR", None);
 
         set_env("XDG_CONFIG_HOME", Some("/tmp/xdg"));
         assert_eq!(
-            user_config_paths(),
-            vec![Utf8PathBuf::from("/tmp/xdg/jj/config.toml")]
+            user_config_paths().unwrap(),
+            vec![PathBuf::from("/tmp/xdg/jj/config.toml")]
         );
         set_env("XDG_CONFIG_HOME", None);
     }
@@ -580,22 +615,26 @@ mod tests {
         set_env("XDG_CONFIG_HOME", Some("relative"));
         set_env("HOME", Some("/tmp/home"));
         assert_eq!(
-            user_config_paths(),
-            vec![Utf8PathBuf::from("/tmp/home/.config/jj/config.toml")]
+            user_config_paths().unwrap(),
+            vec![PathBuf::from("/tmp/home/.config/jj/config.toml")]
         );
         set_env("XDG_CONFIG_HOME", None);
         set_env("HOME", home.as_deref());
     }
 
     #[test]
-    fn a_non_utf8_config_directory_has_no_paths() {
+    fn a_non_utf8_config_directory_is_still_used() {
         let _guard = ENV.lock().unwrap();
         set_env("JJ_CONFIG", None);
+        let bad = std::ffi::OsStr::from_bytes(b"/bad-\xff");
         // Safe under the ENV mutex, as in set_env.
         unsafe {
-            std::env::set_var("JJ_CONFIG_DIR", std::ffi::OsStr::from_bytes(b"/bad-\xff"));
+            std::env::set_var("JJ_CONFIG_DIR", bad);
         }
-        assert!(user_config_paths().is_empty());
+        assert_eq!(
+            user_config_paths().unwrap(),
+            vec![PathBuf::from(bad).join("config.toml")]
+        );
         set_env("JJ_CONFIG_DIR", None);
     }
 
@@ -610,20 +649,47 @@ mod tests {
         fs_err::write(confd.join("ignored.txt"), "").unwrap();
         set_env("JJ_CONFIG_DIR", Some(dir.path().to_str().unwrap()));
 
-        let paths = user_config_paths();
-        let confd_paths: Vec<String> = paths[1..]
-            .iter()
-            .map(|p| p.file_name().unwrap().to_string())
-            .collect();
+        let paths = user_config_paths().unwrap();
+        let confd_paths: Vec<&std::ffi::OsStr> =
+            paths[1..].iter().map(|p| p.file_name().unwrap()).collect();
         assert_eq!(confd_paths, vec!["a.toml", "b.toml"]);
 
         set_env("JJ_CONFIG_DIR", None);
     }
 
+    #[test]
+    fn an_unreadable_confd_fails_instead_of_being_skipped() {
+        let _guard = ENV.lock().unwrap();
+        let dir = tempfile::TempDir::new().unwrap();
+        // A file where the conf.d directory should be.
+        fs_err::write(dir.path().join("conf.d"), "").unwrap();
+        set_env("JJ_CONFIG", None);
+        set_env("JJ_CONFIG_DIR", Some(dir.path().to_str().unwrap()));
+        let err = load_settings().unwrap_err();
+        assert!(matches!(err, BodiesError::JjConfigFiles(_)), "{err:?}");
+        set_env("JJ_CONFIG_DIR", None);
+    }
+
+    #[test]
+    fn a_config_file_that_cant_be_checked_fails() {
+        let _guard = ENV.lock().unwrap();
+        let dir = tempfile::TempDir::new().unwrap();
+        // A regular file in the middle of the path makes metadata fail
+        // with something other than "not found".
+        fs_err::write(dir.path().join("file"), "").unwrap();
+        set_env(
+            "JJ_CONFIG",
+            Some(dir.path().join("file/config.toml").to_str().unwrap()),
+        );
+        let err = load_settings().unwrap_err();
+        assert!(matches!(err, BodiesError::JjConfigFiles(_)), "{err:?}");
+        set_env("JJ_CONFIG", None);
+    }
+
     // cov-excl-macos-start
     #[test]
     #[cfg_attr(target_os = "macos", ignore = "APFS rejects non-UTF-8 file names")]
-    fn non_utf8_conf_entries_are_skipped() {
+    fn non_utf8_conf_entries_are_kept() {
         let _guard = ENV.lock().unwrap();
         let dir = tempfile::TempDir::new().unwrap();
         let confd = dir.path().join("conf.d");
@@ -631,12 +697,12 @@ mod tests {
         let bad = std::ffi::OsStr::from_bytes(b"bad-\xff.toml");
         fs_err::write(confd.join(bad), "").unwrap();
         fs_err::write(confd.join("good.toml"), "").unwrap();
+        set_env("JJ_CONFIG", None);
         set_env("JJ_CONFIG_DIR", Some(dir.path().to_str().unwrap()));
 
-        assert_eq!(
-            user_config_paths()[1..],
-            vec![Utf8PathBuf::try_from(confd.join("good.toml")).unwrap()]
-        );
+        let mut expected = vec![confd.join(bad), confd.join("good.toml")];
+        expected.sort();
+        assert_eq!(user_config_paths().unwrap()[1..], expected);
         set_env("JJ_CONFIG_DIR", None);
     }
     // cov-excl-macos-stop
