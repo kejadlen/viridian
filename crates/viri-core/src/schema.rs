@@ -72,6 +72,11 @@ impl NodeMeta {
         let slug = self.slug.as_deref().unwrap_or_default();
         if slug.is_empty() {
             errors.push(ValidationError::new("slug", "required"));
+        } else if slug.len() > MAX_SLUG_LEN {
+            errors.push(ValidationError::new(
+                "slug",
+                format!("at most {MAX_SLUG_LEN} characters"),
+            ));
         } else if !is_kebab(slug) {
             errors.push(ValidationError::new(
                 "slug",
@@ -317,6 +322,10 @@ pub fn now() -> Timestamp {
     Timestamp::from_second(Timestamp::now().as_second()).unwrap_or(Timestamp::UNIX_EPOCH)
 }
 
+/// Longest allowed slug; keeps `<id> <slug>.viri` well under the 255-byte
+/// file name limit.
+pub const MAX_SLUG_LEN: usize = 128;
+
 fn is_kebab(s: &str) -> bool {
     !s.starts_with('-')
         && !s.ends_with('-')
@@ -414,6 +423,22 @@ mod tests {
                 "{bad} should fail validation"
             );
         }
+    }
+
+    #[test]
+    fn slugs_are_capped_at_the_maximum_length() {
+        let known: [NodeMeta; 0] = [];
+        let at_cap = "a".repeat(MAX_SLUG_LEN);
+        assert!(
+            meta("zkqpmzxy", Some(&at_cap), vec![])
+                .validate(&known)
+                .is_empty()
+        );
+        let over = "a".repeat(MAX_SLUG_LEN + 1);
+        let errors = meta("zkqpmzxy", Some(&over), vec![]).validate(&known);
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].path, "slug");
+        assert!(errors[0].to_string().contains("128"), "{}", errors[0]);
     }
 
     fn with_url(mut m: NodeMeta, kdl: &str) -> NodeMeta {

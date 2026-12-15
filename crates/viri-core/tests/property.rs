@@ -27,9 +27,9 @@ use viri_core::id::PrefixError;
 use viri_core::id::resolve_prefix;
 use viri_core::id::shortest_prefix;
 use viri_core::meta::Meta;
-use viri_core::schema::NodeMeta;
+use viri_core::schema::{MAX_SLUG_LEN, NodeMeta};
 
-// Bounded so a slug plus the id and extension fits a 255-byte file name.
+// At most 12 * 9 + 8 = 116 characters, within `MAX_SLUG_LEN`.
 const KEBAK: &str = "[a-z0-9]{1,12}(-[a-z0-9]{1,12}){0,8}";
 
 fn nid(tc: &TestCase) -> NodeId {
@@ -225,6 +225,21 @@ fn bad_slugs_are_flagged_at_the_slug_path(tc: TestCase) {
         errors.iter().any(|e| e.path == "slug"),
         "{bad} should fail at slug, got {errors:?}"
     );
+}
+
+#[test]
+fn slugs_over_the_cap_are_flagged_at_the_slug_path(tc: TestCase) {
+    let extra = tc.draw(gs::integers::<usize>().max_value(64));
+    let meta = NodeMeta {
+        id: nid(&tc),
+        slug: Some("a".repeat(MAX_SLUG_LEN + 1 + extra)),
+        created: Some(timestamp(&tc)),
+        tags: vec![],
+        parents: vec![],
+        extra: vec![],
+    };
+    let errors = meta.validate(&[]);
+    assert!(errors.iter().any(|e| e.path == "slug"), "{errors:?}");
 }
 
 #[test]
