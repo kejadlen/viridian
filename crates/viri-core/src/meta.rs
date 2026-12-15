@@ -20,6 +20,7 @@ use crate::block;
 use crate::block::only_string_arg;
 use crate::id::NodeId;
 use crate::schema::NodeMeta;
+use crate::schema::ValidationError;
 
 /// The metadata store: a parsed `viri.kdl`, mutable in memory, written back
 /// in a canonical hand-friendly style.
@@ -32,10 +33,7 @@ pub struct Meta {
 
 impl Meta {
     pub fn open(path: &Utf8Path) -> Result<Meta, MetaError> {
-        let text = fs_err::read_to_string(path).map_err(|err| MetaError::Io {
-            path: path.to_owned(),
-            source: err,
-        })?;
+        let text = fs_err::read_to_string(path)?;
         Meta::parse(path.to_owned(), &text)
     }
 
@@ -71,13 +69,20 @@ impl Meta {
                 )));
             }
             let raw = only_string_arg(node).map_err(invalid)?;
-            let id: NodeId = raw
-                .parse()
-                .map_err(|_| invalid(format!("`{raw}` is not a node id")))?;
+            let id: NodeId = match raw.parse() {
+                Ok(id) => id,
+                Err(err) => return Err(invalid(format!("`{raw}`: {err}"))),
+            };
             if !ids.insert(id) {
                 return Err(invalid(format!("node {id} appears twice")));
             }
-            metas.push(parse_node(id, node, text).map_err(invalid)?);
+            metas.push(
+                parse_node(id, node, text).map_err(|errors| MetaError::InvalidNode {
+                    path: path.clone(),
+                    id,
+                    errors,
+                })?,
+            );
         }
         Ok(Meta {
             path,
@@ -120,14 +125,8 @@ impl Meta {
     pub fn write(&self) -> Result<(), MetaError> {
         let text = self.to_text();
         let tmp = self.path.with_extension("kdl.tmp");
-        fs_err::write(&tmp, text).map_err(|err| MetaError::Io {
-            path: tmp.clone(),
-            source: err,
-        })?;
-        fs_err::rename(&tmp, &self.path).map_err(|err| MetaError::Io {
-            path: self.path.clone(),
-            source: err,
-        })?;
+        fs_err::write(&tmp, text)?;
+        fs_err::rename(&tmp, &self.path)?;
         Ok(())
     }
 
@@ -146,33 +145,35 @@ impl Meta {
 }
 
 /// A `node` block's metadata, which in `viri.kdl` must have a slug and a
-/// created time.
-fn parse_node(id: NodeId, node: &KdlNode, text: &str) -> Result<NodeMeta, String> {
-    let children = node
-        .children()
-        .ok_or_else(|| format!("node {id} has no `{{ }}` block"))?;
-    let meta = block::parse(id, children.nodes(), text).map_err(|errors| {
-        let errors: Vec<String> = errors.iter().map(ToString::to_string).collect();
-        format!("node {id}: {}", errors.join("; "))
-    })?;
+/// created time. Each problem keeps its field and line in `text`.
+fn parse_node(id: NodeId, node: &KdlNode, text: &str) -> Result<NodeMeta, Vec<ValidationError>> {
+    let line = block::line_of(text, node);
+    let Some(children) = node.children() else {
+        return Err(vec![
+            ValidationError::new("(node)", "has no `{ }` block").at_line(line),
+        ]);
+    };
+    let meta = block::parse(id, children.nodes(), text)?;
+    let mut errors = Vec::new();
     if meta.slug.is_none() {
-        return Err(format!("node {id} has no `slug` line"));
+        errors.push(ValidationError::new("slug", "required").at_line(line));
     }
     if meta.created.is_none() {
-        return Err(format!("node {id} has no `created` line"));
+        errors.push(ValidationError::new("created", "required").at_line(line));
     }
-    Ok(meta)
+    if errors.is_empty() {
+        Ok(meta)
+    } else {
+        Err(errors)
+    }
 }
 
 #[derive(Error, Diagnostic, Debug)]
 pub enum MetaError {
-    #[error("failed to read {}", .path)]
+    /// fs_err's message already names the file.
+    #[error(transparent)]
     #[diagnostic(code(viri_core::meta::io))]
-    Io {
-        path: Utf8PathBuf,
-        #[source]
-        source: std::io::Error,
-    },
+    Io(#[from] std::io::Error),
 
     #[error("failed to parse {}", .path)]
     #[diagnostic(code(viri_core::meta::parse))]
@@ -185,6 +186,15 @@ pub enum MetaError {
     #[error("{}: {message}", .path)]
     #[diagnostic(code(viri_core::meta::invalid))]
     Invalid { path: Utf8PathBuf, message: String },
+
+    #[error("{path}: node {id} is invalid")]
+    #[diagnostic(code(viri_core::meta::invalid_node))]
+    InvalidNode {
+        path: Utf8PathBuf,
+        id: NodeId,
+        #[related]
+        errors: Vec<ValidationError>,
+    },
 }
 
 #[cfg(test)]
@@ -258,36 +268,52 @@ node "wopxuwkn" {
     #[test]
     fn names_each_malformed_piece() {
         let cases = [
-            ("garden \"ai\"\nnode \"qmplyuym\"\n", "has no `{ }` block"),
+            (
+                "garden \"ai\"\nnode \"qmplyuym\"\n",
+                "(node) (line 2): has no `{ }` block",
+            ),
+            (
+                "garden \"ai\"\nnode \"qmplyuym\" {\n    slug \"a\"\n}\n",
+                "created (line 2): required",
+            ),
             (
                 "garden \"ai\"\nnode \"qmplyuym\" {\n    slug \"a\"\n    created \"2026-11-20T14:46:41Z\"\n    created \"2026-11-21T10:00:00Z\"\n}\n",
-                "`created` appears twice",
+                "created (line 5): `created` appears twice",
             ),
             (
                 "garden \"ai\"\nnode \"qmplyuym\" {\n    slug \"a\"\n    created \"2026-11-20T14:46:41Z\"\n    parent \"nope\"\n}\n",
-                "is not a node id",
+                "parents[0] (line 5): `nope`: invalid node id",
             ),
             (
                 "garden \"ai\"\nnode \"qmplyuym\" {\n    slug \"a\"\n    created \"2026-11-20T14:46:41Z\"\n    tags \"a\" \"b\"\n}\n",
-                "exactly one argument",
+                "tags[0] (line 5): `tags` expects exactly one argument",
             ),
             (
                 "garden \"ai\"\nnode \"qmplyuym\" {\n    slug 42\n    created \"2026-11-20T14:46:41Z\"\n}\n",
-                "expects a string",
+                "slug (line 3): `slug` expects a string",
+            ),
+            (
+                "garden \"ai\"\nnode \"nope!\" {\n}\n",
+                "`nope!`: invalid node id",
             ),
             (
                 "garden \"ai\"\nnode \"qmplyuym\" {\n    slug \"a\"\n    created \"2026-11-20T14:46:41Z\"\n}\nnode \"qmplyuym\" {\n    slug \"b\"\n    created \"2026-11-20T14:46:41Z\"\n}\n",
-                "appears twice",
+                "node qmplyuym appears twice",
             ),
         ];
         for (text, expected) in cases {
             let err = Meta::parse("viri.kdl".into(), text).expect_err("rejected");
-            let MetaError::Invalid { message, .. } = err else {
-                unreachable!();
+            // Each problem, kept whole: the message, or every field error.
+            let problems = match err {
+                MetaError::Invalid { message, .. } => vec![message],
+                MetaError::InvalidNode { errors, .. } => {
+                    errors.iter().map(ToString::to_string).collect()
+                }
+                other => unreachable!("{other:?}"),
             };
             assert!(
-                message.contains(expected),
-                "{message} should mention {expected}"
+                problems.iter().any(|p| p.contains(expected)),
+                "{problems:?} should mention {expected}"
             );
         }
     }
@@ -296,7 +322,7 @@ node "wopxuwkn" {
     fn open_reports_missing_and_unparsable_files() {
         let dir = tempfile::TempDir::new().unwrap();
         let path = Utf8PathBuf::try_from(dir.path().join("viri.kdl")).unwrap();
-        assert!(matches!(Meta::open(&path), Err(MetaError::Io { .. })));
+        assert!(matches!(Meta::open(&path), Err(MetaError::Io(_))));
         fs_err::write(&path, "garden \"unterminated").unwrap();
         assert!(matches!(Meta::open(&path), Err(MetaError::Parse { .. })));
     }
@@ -308,14 +334,14 @@ node "wopxuwkn" {
         let path = Utf8PathBuf::try_from(dir.path().join("viri.kdl")).unwrap();
         fs_err::create_dir(dir.path().join("viri.kdl.tmp")).unwrap();
         let meta = Meta::parse(path.clone(), SAMPLE).unwrap();
-        assert!(matches!(meta.write(), Err(MetaError::Io { .. })));
+        assert!(matches!(meta.write(), Err(MetaError::Io(_))));
 
         // A directory on the final path makes the rename fail.
         let dir = tempfile::TempDir::new().unwrap();
         let path = Utf8PathBuf::try_from(dir.path().join("viri.kdl")).unwrap();
         fs_err::create_dir(&path).unwrap();
         let meta = Meta::parse(path.clone(), SAMPLE).unwrap();
-        assert!(matches!(meta.write(), Err(MetaError::Io { .. })));
+        assert!(matches!(meta.write(), Err(MetaError::Io(_))));
     }
 
     #[test]

@@ -162,9 +162,9 @@ impl NodeMeta {
                     match block::field_value(field) {
                         Err(message) => errors.push(ValidationError::new("recipe.source", message)),
                         Ok(raw) => match raw.parse::<NodeId>() {
-                            Err(_) => errors.push(ValidationError::new(
+                            Err(err) => errors.push(ValidationError::new(
                                 "recipe.source",
-                                format!("`{raw}` is not a node id"),
+                                format!("`{raw}`: {err}"),
                             )),
                             Ok(id) => match garden.iter().find(|m| m.id == id) {
                                 None => errors.push(ValidationError::new(
@@ -545,7 +545,10 @@ mod tests {
                 "source qmplyuym",
                 "recipe.source: node qmplyuym has no url component",
             ),
-            ("source nope", "recipe.source: `nope` is not a node id"),
+            (
+                "source nope",
+                "recipe.source: `nope`: invalid node id: expected eight characters from the alphabet k-z",
+            ),
             (
                 "source 1",
                 "recipe.source: `source` expects a string, got `1`",

@@ -179,7 +179,7 @@ fn check_ids(doc: &KdlDocument, source: &str, expected_id: &NodeId) -> Vec<Valid
         }
         let id = block::field_value(node).and_then(|raw| {
             raw.parse::<NodeId>()
-                .map_err(|_| format!("`{raw}` is not a node id"))
+                .map_err(|err| format!("`{raw}`: {err}"))
         });
         match id {
             Ok(id) if id == *expected_id => {}
@@ -345,7 +345,7 @@ mod tests {
         assert_eq!(
             errors_of("---\nid \"nope!\"\nid \"zkqpmzxy\"\nslug x\nid qmplyuym\n---\n"),
             [
-                "id (line 2): `nope!` is not a node id",
+                "id (line 2): `nope!`: invalid node id: expected eight characters from the alphabet k-z",
                 "id (line 3): `id` appears twice",
                 "id (line 5): `id` appears twice",
             ]

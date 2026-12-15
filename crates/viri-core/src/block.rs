@@ -157,7 +157,7 @@ pub fn parse<'a>(
                 seen_created = true;
                 match field_value(node).and_then(|raw| {
                     Timestamp::from_str(&raw)
-                        .map_err(|_| format!("`{raw}` is not an RFC 3339 timestamp"))
+                        .map_err(|err| format!("`{raw}` is not an RFC 3339 timestamp: {err}"))
                 }) {
                     Ok(created) => meta.created = Some(created),
                     Err(message) => fail("created".to_owned(), message),
@@ -174,9 +174,9 @@ pub fn parse<'a>(
             "parent" => {
                 let path = format!("parents[{parent_count}]");
                 parent_count = parent_count.saturating_add(1);
-                match field_value(node).and_then(|raw| {
-                    NodeId::from_str(&raw).map_err(|_| format!("`{raw}` is not a node id"))
-                }) {
+                match field_value(node)
+                    .and_then(|raw| NodeId::from_str(&raw).map_err(|err| format!("`{raw}`: {err}")))
+                {
                     Ok(parent) => meta.parents.push(parent),
                     Err(message) => fail(path, message),
                 }
@@ -306,11 +306,11 @@ mod tests {
             [
                 "slug (line 1): `slug` expects a string, got `42`",
                 "slug (line 2): `slug` appears twice",
-                "created (line 3): `yesterday` is not an RFC 3339 timestamp",
+                "created (line 3): `yesterday` is not an RFC 3339 timestamp: failed to parse four digit integer as year: invalid digit, expected 0-9 but got y",
                 "created (line 4): `created` appears twice",
                 "tags[0] (line 5): `tags` expects exactly one argument",
                 "tags[1] (line 6): `tags` expects exactly one argument",
-                "parents[0] (line 7): `nope` is not a node id",
+                "parents[0] (line 7): `nope`: invalid node id: expected eight characters from the alphabet k-z",
                 "parents[1] (line 8): `parent` takes no `{ }` block",
                 "id (line 10): `id` is reserved for the node's own id",
             ]

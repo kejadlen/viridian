@@ -41,10 +41,7 @@ impl Config {
         let path = xdg::BaseDirectories::with_prefix("viri")
             .get_config_file("config.kdl")
             .map(Utf8PathBuf::try_from)
-            .transpose()
-            .map_err(|err| ConfigError::NonUtf8Path {
-                path: err.into_path_buf().to_string_lossy().into_owned(),
-            })?;
+            .transpose()?;
         Config::load_from(path.as_deref(), home.as_deref())
     }
 
@@ -58,10 +55,7 @@ impl Config {
         match fs_err::read_to_string(path) {
             Ok(text) => Config::parse(path, &text, home),
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(Config::default()),
-            Err(err) => Err(ConfigError::Io {
-                path: path.to_owned(),
-                source: err,
-            }),
+            Err(err) => Err(err.into()),
         }
     }
 
@@ -187,20 +181,18 @@ fn only_string_arg(node: &KdlNode) -> Result<String, String> {
 
 #[derive(Error, Diagnostic, Debug)]
 pub enum ConfigError {
-    #[error("the viri config's path, {path}, is not valid UTF-8")]
+    /// camino's message already names the path.
+    #[error("can't use the viri config's path")]
     #[diagnostic(
         code(viri::config::non_utf8_path),
         help("set $XDG_CONFIG_HOME to a UTF-8 path")
     )]
-    NonUtf8Path { path: String },
+    NonUtf8Path(#[from] camino::FromPathBufError),
 
-    #[error("failed to read {}", .path)]
+    /// fs_err's message already names the file.
+    #[error(transparent)]
     #[diagnostic(code(viri::config::io))]
-    Io {
-        path: Utf8PathBuf,
-        #[source]
-        source: std::io::Error,
-    },
+    Io(#[from] std::io::Error),
 
     #[error("failed to parse {}", .path)]
     #[diagnostic(code(viri::config::parse))]
@@ -344,7 +336,7 @@ mod tests {
         let path = Utf8PathBuf::try_from(dir.path().to_owned()).unwrap();
         assert!(matches!(
             Config::load_from(Some(&path), None),
-            Err(ConfigError::Io { .. })
+            Err(ConfigError::Io(_))
         ));
     }
 

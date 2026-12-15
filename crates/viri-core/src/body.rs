@@ -112,10 +112,7 @@ impl Bodies {
         let mut paths = body_paths(&self.root, id)?;
         match paths.pop() {
             None => Ok(None),
-            Some(path) if paths.is_empty() => Ok(Some(
-                fs_err::read_to_string(&path)
-                    .map_err(|err| BodiesError::Read { path, source: err })?,
-            )),
+            Some(path) if paths.is_empty() => Ok(Some(fs_err::read_to_string(&path)?)),
             Some(_) => Err(BodiesError::DuplicateBody { id: *id, paths }),
         }
     }
@@ -291,9 +288,7 @@ fn body_paths(root: &Utf8Path, id: &NodeId) -> Result<Vec<Utf8PathBuf>, BodiesEr
         let entry = entry?;
         if entry.file_name().to_string_lossy().starts_with(&prefix) {
             // cov-excl-macos-start
-            paths.push(Utf8PathBuf::try_from(entry.path()).map_err(|err| {
-                BodiesError::Load(format!("body file name is not UTF-8: {}", err).into())
-            })?);
+            paths.push(Utf8PathBuf::try_from(entry.path())?);
             // cov-excl-macos-stop
         }
     }
@@ -437,13 +432,10 @@ pub enum BodiesError {
     #[diagnostic(code(viri_core::body::load))]
     Load(#[source] Box<dyn std::error::Error + Send + Sync>),
 
-    #[error("failed to read {}", .path)]
-    #[diagnostic(code(viri_core::body::read))]
-    Read {
-        path: Utf8PathBuf,
-        #[source]
-        source: std::io::Error,
-    },
+    /// camino's message already names the path.
+    #[error("can't name a body file")]
+    #[diagnostic(code(viri_core::body::non_utf8_name))]
+    NonUtf8Name(#[from] camino::FromPathBufError),
 
     #[error("node {id} has several body files: {}", .paths.iter().map(|p| p.to_string()).collect::<Vec<_>>().join(", "))]
     #[diagnostic(

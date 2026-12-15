@@ -93,8 +93,12 @@ fn from_alphabet(c: Option<u8>) -> Result<u8, InvalidNodeId> {
         // both characters.
         return Err(InvalidNodeId); // cov-excl-line
     };
-    let nibble = ALPHABET.iter().position(|a| *a == c).ok_or(InvalidNodeId)?;
-    u8::try_from(nibble).map_err(|_| InvalidNodeId)
+    // Counting with a u8 keeps the index a nibble, with no conversion
+    // that could fail.
+    (0u8..)
+        .zip(ALPHABET)
+        .find_map(|(nibble, a)| (*a == c).then_some(nibble))
+        .ok_or(InvalidNodeId)
 }
 
 #[derive(Error, Diagnostic, Debug)]

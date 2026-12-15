@@ -35,20 +35,22 @@ pub fn run(
     let edited = fs_err::read_to_string(file.path())?;
 
     let clean = buffer::strip_annotations(&edited);
-    buffer::check(&clean, expected_id, garden).map_err(|errors| {
-        let annotated = buffer::annotate(&clean, &errors);
-        match store.save(garden_root, expected_id, &annotated) {
-            Ok(recovery) => EditorError::Invalid {
-                recovery,
-                id: *expected_id,
-                errors: buffer::annotated_errors(&errors),
-            },
-            Err(source) => EditorError::Recovery {
-                source,
-                text: annotated,
-            },
-        }
-    })
+    let errors = match buffer::check(&clean, expected_id, garden) {
+        Ok(parsed) => return Ok(parsed),
+        Err(errors) => errors,
+    };
+    let annotated = buffer::annotate(&clean, &errors);
+    match store.save(garden_root, expected_id, &annotated) {
+        Ok(recovery) => Err(EditorError::Invalid {
+            recovery,
+            id: *expected_id,
+            errors: buffer::annotated_errors(&errors),
+        }),
+        Err(source) => Err(EditorError::Recovery {
+            source,
+            text: annotated,
+        }),
+    }
 }
 
 fn run_editor(path: &std::path::Path) -> Result<(), EditorError> {
@@ -109,8 +111,11 @@ pub enum EditorError {
         errors: Vec<ValidationError>,
     },
 
-    #[error("could not write the recovery file")]
-    #[diagnostic(code(viri::editor::recovery))]
+    #[error("saved nothing, and could not write the recovery file")]
+    #[diagnostic(
+        code(viri::editor::recovery),
+        help("so the buffer isn't lost, here it is:\n{text}")
+    )]
     Recovery {
         #[source]
         source: std::io::Error,

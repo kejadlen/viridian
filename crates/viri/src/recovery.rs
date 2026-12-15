@@ -24,12 +24,7 @@ impl Store {
     /// writes fail, but nothing else does.
     pub fn from_env() -> Result<Store, NonUtf8StateHome> {
         let state_home = xdg::BaseDirectories::with_prefix("viri").get_state_home();
-        let state_home = state_home
-            .map(Utf8PathBuf::try_from)
-            .transpose()
-            .map_err(|err| NonUtf8StateHome {
-                path: err.into_path_buf().to_string_lossy().into_owned(),
-            })?;
+        let state_home = state_home.map(Utf8PathBuf::try_from).transpose()?;
         Ok(Store::new(state_home))
     }
 
@@ -91,14 +86,12 @@ fn encode(root: &Utf8Path) -> String {
 }
 
 #[derive(Error, Diagnostic, Debug)]
-#[error("viri's state directory, {path}, is not valid UTF-8")]
+#[error("can't use viri's state directory")]
 #[diagnostic(
     code(viri::recovery::non_utf8_state_home),
     help("set $XDG_STATE_HOME to a UTF-8 path")
 )]
-pub struct NonUtf8StateHome {
-    path: String,
-}
+pub struct NonUtf8StateHome(#[from] camino::FromPathBufError);
 
 #[cfg(test)]
 mod tests {

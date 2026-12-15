@@ -263,10 +263,24 @@ async fn read_body_fails_when_the_body_is_a_directory() {
     let (dir, bodies) = garden().await;
     let root = Utf8PathBuf::try_from(dir.path().to_owned()).unwrap();
     fs_err::create_dir(root.join("zkqpmzxy harissa.viri")).unwrap();
-    assert!(matches!(
-        bodies.read_body(&nid("zkqpmzxy")),
-        Err(viri_core::body::BodiesError::Read { .. })
-    ));
+    let err = bodies.read_body(&nid("zkqpmzxy")).unwrap_err();
+    assert!(
+        matches!(err, viri_core::body::BodiesError::Io(_)),
+        "{err:?}"
+    );
+    assert_eq!(chain(&err).matches("zkqpmzxy harissa.viri").count(), 1);
+}
+
+/// Every message in an error's source chain, joined, as miette shows them.
+fn chain(err: &dyn std::error::Error) -> String {
+    let mut out = err.to_string();
+    let mut source = err.source();
+    while let Some(err) = source {
+        out.push_str(": ");
+        out.push_str(&err.to_string());
+        source = err.source();
+    }
+    out
 }
 
 #[tokio::test]
@@ -276,10 +290,12 @@ async fn read_body_fails_on_a_non_utf8_file_name() {
     let (dir, bodies) = garden().await;
     let name = std::ffi::OsStr::from_bytes(b"zkqpmzxy bad-\xff.viri");
     fs_err::write(dir.path().join(name), "content").unwrap();
-    assert!(matches!(
-        bodies.read_body(&nid("zkqpmzxy")),
-        Err(viri_core::body::BodiesError::Load(_))
-    ));
+    let err = bodies.read_body(&nid("zkqpmzxy")).unwrap_err();
+    assert!(
+        matches!(err, viri_core::body::BodiesError::NonUtf8Name(_)),
+        "{err:?}"
+    );
+    assert_eq!(chain(&err).matches("bad-").count(), 1, "{}", chain(&err));
 }
 
 #[tokio::test]

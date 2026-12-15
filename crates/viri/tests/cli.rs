@@ -329,19 +329,58 @@ fn the_config_falls_back_to_home() {
         .stdout(predicates::str::contains("harissa"));
 }
 
+/// Runs `cmd`, which must fail, and returns its stderr.
+fn failure_stderr(cmd: &mut assert_cmd::Command) -> String {
+    let output = cmd.output().unwrap();
+    assert!(!output.status.success(), "{output:?}");
+    String::from_utf8(output.stderr).unwrap()
+}
+
+/// Asserts `stderr` leads with `headline` and names `path` exactly once.
+fn names_once(stderr: &str, headline: &str, path: &str) {
+    assert!(stderr.contains(headline), "{stderr}");
+    assert_eq!(stderr.matches(path).count(), 1, "{stderr}");
+}
+
 #[test]
 fn a_non_utf8_xdg_config_home_fails() {
     use std::os::unix::ffi::OsStrExt as _;
     let dir = TempDir::new().unwrap();
-    cmd()
-        .args(["ls"])
-        .current_dir(dir.path())
-        .env("XDG_CONFIG_HOME", std::ffi::OsStr::from_bytes(b"/bad-\xff"))
-        .assert()
-        .failure()
-        .stderr(predicates::str::contains(
-            "the viri config's path, /bad-\u{fffd}/viri/config.kdl, is not valid UTF-8",
-        ));
+    let stderr = failure_stderr(
+        cmd()
+            .args(["ls"])
+            .current_dir(dir.path())
+            .env("XDG_CONFIG_HOME", std::ffi::OsStr::from_bytes(b"/bad-\xff")),
+    );
+    names_once(
+        &stderr,
+        "can't use the viri config's path",
+        "/bad-\u{fffd}/viri/config.kdl",
+    );
+}
+
+#[test]
+fn a_deleted_working_directory_says_so() {
+    let dir = TempDir::new().unwrap();
+    let gone = dir.path().join("gone");
+    fs_err::create_dir(&gone).unwrap();
+    // Delete the directory from inside it, then run viri there.
+    let output = std::process::Command::new("sh")
+        .args(["-c", "cd \"$1\" && rmdir \"$1\" && exec \"$2\" ls", "sh"])
+        .arg(&gone)
+        .arg(env!("CARGO_BIN_EXE_viri"))
+        .env("XDG_CONFIG_HOME", "/nonexistent-viri-config")
+        .env("XDG_STATE_HOME", state_home())
+        .env("NO_GRAPHICS", "1")
+        .output()
+        .unwrap();
+    assert!(!output.status.success(), "{output:?}");
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        stderr.contains("can't read the working directory"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("no garden found"), "{stderr}");
 }
 
 #[test]
@@ -861,33 +900,38 @@ fn a_recovery_failure_reports_the_lost_buffer() {
     let state_home = dir.path().join("state");
     fs_err::create_dir(&state_home).unwrap();
     fs_err::write(state_home.join("viri"), "a file, not a directory").unwrap();
+    // The body line is the user's work; the error must hand it back.
     cmd()
         .args(["new"])
         .arg("--garden")
         .arg(&root)
-        .env("VISUAL", noop_editor(&dir))
+        .env("VISUAL", body_editor(&dir, "words worth keeping"))
         .env("XDG_STATE_HOME", &state_home)
         .assert()
         .failure()
         .stderr(predicates::str::contains(
             "could not write the recovery file",
-        ));
+        ))
+        .stderr(predicates::str::contains("words worth keeping"));
 }
 
 #[test]
 fn a_non_utf8_xdg_state_home_fails() {
     use std::os::unix::ffi::OsStrExt as _;
     let (dir, root) = garden();
-    cmd()
-        .args(["edit", "z"])
-        .arg("--garden")
-        .arg(&root)
-        .env("VISUAL", noop_editor(&dir))
-        .env("XDG_STATE_HOME", std::ffi::OsStr::from_bytes(b"/bad-\xff"))
-        .assert()
-        .failure()
-        .stderr(predicates::str::contains("state directory"))
-        .stderr(predicates::str::contains("is not valid UTF-8"));
+    let stderr = failure_stderr(
+        cmd()
+            .args(["edit", "z"])
+            .arg("--garden")
+            .arg(&root)
+            .env("VISUAL", noop_editor(&dir))
+            .env("XDG_STATE_HOME", std::ffi::OsStr::from_bytes(b"/bad-\xff")),
+    );
+    names_once(
+        &stderr,
+        "can't use viri's state directory",
+        "/bad-\u{fffd}/viri",
+    );
 }
 
 #[test]
@@ -1003,12 +1047,8 @@ fn a_non_utf8_working_directory_fails_cleanly() {
     // A garden sits at the non-UTF-8 path itself, so the walk finds it
     // but cannot express it.
     fs_err::write(weird.join("viri.kdl"), "garden \"x\"\n").unwrap();
-    cmd()
-        .args(["ls"])
-        .current_dir(&weird)
-        .assert()
-        .failure()
-        .stderr(predicates::str::contains("no garden found"));
+    let stderr = failure_stderr(cmd().args(["ls"]).current_dir(&weird));
+    names_once(&stderr, "can't use the enclosing garden", "bad-\u{fffd}");
 }
 
 #[test]

@@ -394,20 +394,37 @@ fn canonical(root: &Utf8Path) -> Result<Utf8PathBuf, Unreachable> {
 /// The nearest ancestor of the working directory holding a `viri.kdl`.
 /// One that can't be named as UTF-8 is an error rather than `None`, so
 /// viri never falls back to the default garden from inside another one.
-fn enclosing_garden() -> Result<Option<Utf8PathBuf>, GardenNotFound> {
-    let cwd = std::env::current_dir().map_err(|_| GardenNotFound)?;
+fn enclosing_garden() -> Result<Option<Utf8PathBuf>, EnclosingGardenError> {
+    let cwd = std::env::current_dir()?;
     let mut dir: Option<&std::path::Path> = Some(cwd.as_path());
     while let Some(current) = dir {
         if current.join("viri.kdl").is_file() {
             // cov-excl-macos-start
-            return Utf8PathBuf::try_from(current.to_owned())
-                .map(Some)
-                .map_err(|_| GardenNotFound);
+            return Ok(Some(Utf8PathBuf::try_from(current.to_owned())?));
             // cov-excl-macos-stop
         }
         dir = current.parent();
     }
     Ok(None)
+}
+
+/// Why viri couldn't look for the garden around the working directory.
+#[derive(Error, Diagnostic, Debug)]
+pub enum EnclosingGardenError {
+    #[error("can't read the working directory")]
+    #[diagnostic(
+        code(viri::cli::working_directory),
+        help("cd to a directory that exists, or pass --garden <path>")
+    )]
+    WorkingDirectory(#[from] std::io::Error),
+
+    /// camino's message already names the path.
+    #[error("can't use the enclosing garden")]
+    #[diagnostic(
+        code(viri::cli::non_utf8_garden),
+        help("move the garden to a UTF-8 path")
+    )]
+    NonUtf8(#[from] camino::FromPathBufError),
 }
 
 #[derive(Error, Diagnostic, Debug)]
