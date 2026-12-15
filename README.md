@@ -1,14 +1,26 @@
 # viridian
 
 Viridian is a personal knowledge system that gives notes structure you
-can query. Every note is a node: a markdown body plus typed components,
-such as tags, parents, or a restaurant's address. Bodies live as files
-in a jj repo, so they're versioned and editable by hand. `viri` is the
-command-line tool for working with a garden of nodes.
+can query. Every note is a node: an optional markdown body plus typed
+components, such as tags, parents, or a recipe's yield. Bodies live as
+files in a jj repo, so they're versioned and editable by hand. `viri` is
+the command-line tool for working with a garden of nodes.
 
-Viridian is early. The first slice runs on one laptop with no sync. It
-can create, edit, list, and show nodes. Queries, imports, sync, the
-static site, and the iOS app come later.
+Viridian is early. It runs on one laptop with no sync. It can create,
+edit, list, and show nodes, and it validates the `tags`, `parent`,
+`url`, and `recipe` components. Queries, imports, sync, the static
+site, and the iOS app come later.
+
+## Documentation
+
+- [Start a garden](docs/tutorial.md): a ten-minute tutorial, from
+  building `viri` to your first entry
+- [How-to guides](docs/how-to.md): several gardens, recipes with
+  sources, recovering a buffer, and scripting viri
+- [Reference](docs/reference.md): commands, the config file, the edit
+  buffer, and every component's fields and rules
+- [Concepts](docs/concepts.md): nodes, components, entries, and why
+  bodies and metadata are stored apart
 
 ## Build
 
@@ -18,80 +30,46 @@ Building needs a stable Rust toolchain. From the repository root:
 cargo build -p viri
 ```
 
-The binary lands at `target/debug/viri`.
+The binary lands at `target/debug/viri`; put it on your `PATH`. Using it
+also needs [jj][jj], which viri reads its commit identity from.
 
-## Use
+[jj]: https://jj-vcs.github.io/jj/
 
-A garden is a directory that holds a `viri.kdl` metadata file and a jj
-repo for the node bodies. To start one:
+## Quick start
+
+A garden is a directory that holds a `viri.kdl` file and a jj repo:
 
 ```sh
 mkdir notes && cd notes
 jj git init
 printf 'garden "personal"\n' > viri.kdl
+viri new
 ```
 
-To use several gardens from anywhere, list them in
-`$XDG_CONFIG_HOME/viri/config.kdl`, or in `~/.config/viri/config.kdl`
-when `XDG_CONFIG_HOME` is unset. macOS uses the same paths:
-
-```kdl
-garden "~/notes/personal"
-garden "~/notes/public"
-default "personal"
-```
-
-Each `garden` line is a garden's directory, either absolute or starting
-with `~/`. A garden's name comes from the `garden` line in its own
-`viri.kdl`.
-
-`ls`, `show`, and `edit` cover every configured garden plus the one
-you're in, and id prefixes are unique across all of them. `new` puts
-the node in the garden you're in, else in the `default` garden, else in
-the only garden `viri` knows. With several gardens and none of those
-to go on, it asks which one, or fails when it has no terminal to ask
-on. Pass `--garden <name>` or `--garden <path>` to choose the garden
-for `new`, or to narrow the other commands to one garden. A value with
-a `/` in it, such as `./notes`, is a path.
-
-`viri` has the following commands:
-
-| Command | Effect |
-|---|---|
-| `viri new [<parent>...]` | Opens the editor on a new node, with a `parent` component for each id prefix given |
-| `viri edit <prefix>` | Opens the editor on an existing node |
-| `viri ls` | Lists each node's short id, slug, and tags, writing a slug two gardens share as `<garden>/<slug>` |
-| `viri show <prefix>` | Prints a node in the editor's format |
-
-Ids are 8-character jj-style change ids. Any unique prefix names a node.
-
-The editor comes from `$VISUAL` or `$EDITOR`. It opens a buffer with
-the node's metadata as YAML frontmatter, followed by the body:
+`viri new` opens `$VISUAL` or `$EDITOR` on a buffer with the node's
+metadata as KDL frontmatter. Fill in the slug, write a body below the
+closing `---`, and save:
 
 ```
 ---
-id: kxrvwzpm
-slug: sesame-noodles
-created: 2026-11-21T16:02:11Z
-tags:
-  - recipe
+id "kxrvwzpm"
+slug "sesame-noodles"
+created "2026-11-21T16:02:11Z"
 ---
 # Sesame noodles
 ```
 
-On save, `viri` validates the frontmatter. If it's valid, `viri`
-commits the body below the working-copy commit `@` and writes the
-metadata to `viri.kdl`, which you commit yourself. If it isn't valid,
-the editor reopens with the errors as comments. Quitting without fixing
-them keeps the buffer in `.viri/recovery/` and changes nothing.
-
-Bodies are stored as `<id> <slug>.viri`. You can also edit them
-directly and commit with jj. Link to another node with
-`[text](viri:<id>)`.
+viri validates the buffer, commits the body below jj's working-copy
+commit, and writes the metadata to `viri.kdl`, which you commit
+yourself. The [tutorial](docs/tutorial.md) walks through the rest.
 
 ## Develop
 
-The `justfile` has the following recipes:
+[`flake.nix`][flake] provides a dev shell with the toolchain and every
+tool the recipes use. Enter it with `nix develop`. The `justfile` has
+the following recipes:
+
+[flake]: flake.nix
 
 | Recipe | Effect |
 |---|---|
