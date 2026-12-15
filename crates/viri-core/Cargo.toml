@@ -14,6 +14,7 @@ kdl.workspace = true
 miette.workspace = true
 thiserror.workspace = true
 url.workspace = true
+xdg.workspace = true
 
 [lints]
 workspace = true

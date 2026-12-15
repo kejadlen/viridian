@@ -3115,6 +3115,7 @@ dependencies = [
  "thiserror",
  "tokio",
  "url",
+ "xdg",
 ]
 
 [[package]]

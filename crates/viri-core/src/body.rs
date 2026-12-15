@@ -400,26 +400,23 @@ fn username() -> String {
         .unwrap_or_else(|_| "unknown".to_owned())
 }
 
+/// jj's user config files: `$JJ_CONFIG` alone, or else `config.toml` and
+/// `conf.d/*.toml` in `$JJ_CONFIG_DIR` or the XDG config directory's `jj`.
+/// A directory that isn't UTF-8 has no files viri can name.
 fn user_config_paths() -> Vec<Utf8PathBuf> {
-    let config_dir = || -> Option<Utf8PathBuf> {
-        let raw = std::env::var_os("JJ_CONFIG_DIR")
-            .map(std::path::PathBuf::from)
-            .or_else(|| {
-                std::env::var_os("XDG_CONFIG_HOME")
-                    .map(|base| std::path::PathBuf::from(base).join("jj"))
-            })
-            .or_else(|| {
-                std::env::var_os("HOME")
-                    .map(|home| std::path::PathBuf::from(home).join(".config").join("jj"))
-            });
-        raw.and_then(|p| Utf8PathBuf::try_from(p).ok())
-    };
     if let Ok(path) = std::env::var("JJ_CONFIG") {
         return vec![Utf8PathBuf::from(path)];
     }
-    let Some(dir) = config_dir() else {
-        return vec![];
-    };
+    std::env::var_os("JJ_CONFIG_DIR")
+        .map(std::path::PathBuf::from)
+        .or_else(|| xdg::BaseDirectories::with_prefix("jj").get_config_home())
+        .and_then(|dir| Utf8PathBuf::try_from(dir).ok())
+        .map(config_files_in)
+        .unwrap_or_default()
+}
+
+/// `config.toml`, then `conf.d`'s `.toml` files in name order.
+fn config_files_in(dir: Utf8PathBuf) -> Vec<Utf8PathBuf> {
     let mut paths = vec![dir.join("config.toml")];
     let mut confd: Vec<Utf8PathBuf> = match fs_err::read_dir(dir.join("conf.d")) {
         Ok(entries) => entries
@@ -583,13 +580,31 @@ mod tests {
     }
 
     #[test]
-    fn without_any_config_environment_there_are_no_paths() {
+    fn a_relative_xdg_config_home_falls_back_to_home() {
         let _guard = ENV.lock().unwrap();
+        let home = std::env::var("HOME").ok();
         set_env("JJ_CONFIG", None);
         set_env("JJ_CONFIG_DIR", None);
+        set_env("XDG_CONFIG_HOME", Some("relative"));
+        set_env("HOME", Some("/tmp/home"));
+        assert_eq!(
+            user_config_paths(),
+            vec![Utf8PathBuf::from("/tmp/home/.config/jj/config.toml")]
+        );
         set_env("XDG_CONFIG_HOME", None);
-        set_env("HOME", None);
+        set_env("HOME", home.as_deref());
+    }
+
+    #[test]
+    fn a_non_utf8_config_directory_has_no_paths() {
+        let _guard = ENV.lock().unwrap();
+        set_env("JJ_CONFIG", None);
+        // Safe under the ENV mutex, as in set_env.
+        unsafe {
+            std::env::set_var("JJ_CONFIG_DIR", std::ffi::OsStr::from_bytes(b"/bad-\xff"));
+        }
         assert!(user_config_paths().is_empty());
+        set_env("JJ_CONFIG_DIR", None);
     }
 
     #[test]

@@ -1,7 +1,8 @@
 //! The user config: the gardens `viri` knows by name, and the default.
 //!
 //! The file is `$XDG_CONFIG_HOME/viri/config.kdl`, or
-//! `~/.config/viri/config.kdl` when that's unset, on every platform:
+//! `~/.config/viri/config.kdl` when that's unset or relative, on every
+//! platform, as the `xdg` crate finds it:
 //!
 //! ```kdl
 //! garden "~/notes/personal"
@@ -36,8 +37,13 @@ impl Config {
     /// config, so `viri` works without one.
     pub fn load() -> Result<Config, ConfigError> {
         let home = env_var("HOME")?.map(Utf8PathBuf::from);
-        let xdg = env_var("XDG_CONFIG_HOME")?;
-        let path = config_path(xdg.as_deref(), home.as_deref());
+        let path = xdg::BaseDirectories::with_prefix("viri")
+            .get_config_file("config.kdl")
+            .map(Utf8PathBuf::try_from)
+            .transpose()
+            .map_err(|err| ConfigError::NonUtf8Path {
+                path: err.into_path_buf().to_string_lossy().into_owned(),
+            })?;
         Config::load_from(path.as_deref(), home.as_deref())
     }
 
@@ -141,16 +147,6 @@ impl Config {
     }
 }
 
-/// Where the config lives. A relative `XDG_CONFIG_HOME` is ignored, as the
-/// XDG spec requires.
-pub fn config_path(xdg_config_home: Option<&str>, home: Option<&Utf8Path>) -> Option<Utf8PathBuf> {
-    let base = xdg_config_home
-        .map(Utf8PathBuf::from)
-        .filter(|base| base.is_absolute())
-        .or_else(|| home.map(|home| home.join(".config")))?;
-    Some(base.join("viri").join("config.kdl"))
-}
-
 /// An environment variable, with empty treated as unset.
 fn env_var(name: &'static str) -> Result<Option<String>, ConfigError> {
     match std::env::var(name) {
@@ -197,6 +193,13 @@ pub enum ConfigError {
     #[error("${name} is not valid UTF-8")]
     #[diagnostic(code(viri::config::non_utf8_env))]
     NonUtf8Env { name: &'static str },
+
+    #[error("the viri config's path, {path}, is not valid UTF-8")]
+    #[diagnostic(
+        code(viri::config::non_utf8_path),
+        help("set $XDG_CONFIG_HOME to a UTF-8 path")
+    )]
+    NonUtf8Path { path: String },
 
     #[error("failed to read {}", .path)]
     #[diagnostic(code(viri::config::io))]
@@ -325,28 +328,7 @@ mod tests {
     }
 
     #[test]
-    fn xdg_config_home_wins_over_home() {
-        assert_eq!(
-            config_path(Some("/xdg"), Some("/home/me".into())),
-            Some("/xdg/viri/config.kdl".into())
-        );
-    }
-
-    #[test]
-    fn a_relative_xdg_config_home_falls_back_to_home() {
-        assert_eq!(
-            config_path(Some("xdg"), Some("/home/me".into())),
-            Some("/home/me/.config/viri/config.kdl".into())
-        );
-        assert_eq!(
-            config_path(None, Some("/home/me".into())),
-            Some("/home/me/.config/viri/config.kdl".into())
-        );
-    }
-
-    #[test]
-    fn no_xdg_config_home_or_home_means_no_config() {
-        assert_eq!(config_path(Some("xdg"), None), None);
+    fn no_config_path_means_an_empty_config() {
         assert_eq!(Config::load_from(None, None).unwrap(), Config::default());
     }
 

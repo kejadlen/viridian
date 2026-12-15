@@ -340,8 +340,34 @@ fn a_non_utf8_xdg_config_home_fails() {
         .assert()
         .failure()
         .stderr(predicates::str::contains(
-            "$XDG_CONFIG_HOME is not valid UTF-8",
+            "the viri config's path, /bad-\u{fffd}/viri/config.kdl, is not valid UTF-8",
         ));
+}
+
+#[test]
+fn viri_runs_without_home() {
+    let (_dir, root) = garden();
+    cmd()
+        .args(["ls"])
+        .arg("--garden")
+        .arg(&root)
+        .env_remove("HOME")
+        .assert()
+        .success()
+        .stdout(predicates::str::contains("harissa"));
+}
+
+#[test]
+fn a_non_utf8_home_fails() {
+    use std::os::unix::ffi::OsStrExt as _;
+    let dir = TempDir::new().unwrap();
+    cmd()
+        .args(["ls"])
+        .current_dir(dir.path())
+        .env("HOME", std::ffi::OsStr::from_bytes(b"/bad-\xff"))
+        .assert()
+        .failure()
+        .stderr(predicates::str::contains("$HOME is not valid UTF-8"));
 }
 
 #[test]

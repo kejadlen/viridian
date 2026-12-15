@@ -64,8 +64,8 @@ are added.
 ## Config file
 
 The config file is `$XDG_CONFIG_HOME/viri/config.kdl`, or
-`~/.config/viri/config.kdl` when `XDG_CONFIG_HOME` is unset. macOS uses
-the same paths. A missing file is an empty config.
+`~/.config/viri/config.kdl` when `XDG_CONFIG_HOME` is unset or
+relative. macOS uses the same paths. A missing file is an empty config.
 
 ```kdl
 garden "~/notes/personal"
