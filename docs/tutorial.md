@@ -150,8 +150,8 @@ Error: viri::editor::invalid
 
   × saved nothing: the buffer has 1 error(s)
   │   slug (line 5): expected kebab-case: lowercase letters, digits, and hyphens
-  help: the buffer is kept in ~/notes/.viri/recovery/psmstrks.viri; run
-        `viri recover psmstrks` to fix it
+  help: the buffer is kept in ~/.local/state/viri/recovery/home%2Fyou%2Fnotes/
+        psmstrks.viri; run `viri recover psmstrks` to fix it
 ```
 
 Your edit isn't lost. Pick it back up:
@@ -199,9 +199,8 @@ jj log
 ◆  zzzzzzzz root() 00000000
 ```
 
-viri committed every body change itself. Two files are left in the
-working copy: `viri.kdl`, and a `.gitignore` that keeps `.viri/`, where
-failed saves wait, out of the repo. Commit them both:
+viri committed every body change itself. `viri.kdl` is the one thing
+left in the working copy, so commit it:
 
 ```sh
 jj commit -m "Start the personal garden"

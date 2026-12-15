@@ -89,10 +89,24 @@ A garden is a directory that holds the following:
 | `viri.kdl` | The garden's name and every node's metadata |
 | `.jj/` | The jj repo that versions the bodies |
 | `<id> <slug>.viri` | A node's body, in markdown |
-| `.viri/recovery/<id>.viri` | A buffer kept after a failed save |
 
 viri finds a body by the id before the first space in its filename. The
 slug in a filename is cosmetic. A node without a body has no body file.
+
+## State directory
+
+viri keeps the buffers of failed saves in its state directory,
+`$XDG_STATE_HOME/viri`, or `~/.local/state/viri` when `XDG_STATE_HOME`
+is unset or relative. macOS uses the same paths. A garden's kept
+buffers share one directory, named after the garden's root with the
+leading `/` dropped and each `/` and `%` percent-encoded:
+
+```
+~/.local/state/viri/recovery/home%2Fyou%2Fnotes/psmstrks.viri
+```
+
+Each file is `<id>.viri`, holding one node's buffer with its errors as
+comments. Other files in the directory are ignored.
 
 ## viri.kdl
 
@@ -161,14 +175,14 @@ committed by viri.
 viri runs the editor once per command. When the buffer fails to parse
 or validate, viri does the following:
 
-1. Writes the buffer to `.viri/recovery/<id>.viri`, replacing any
-   earlier one, with every error as a comment just below the opening
-   `---`
-2. Adds `.viri/` to the garden's `.gitignore`, if it's missing
-3. Exits with `viri::editor::invalid`, listing the errors and naming
+1. Keeps the buffer in the [state directory](#state-directory),
+   replacing any earlier one for the node, with every error as a
+   comment just below the opening `---`
+2. Exits with `viri::editor::invalid`, listing the errors and naming
    the `viri recover` command
 
-It changes nothing else. A kept buffer's comments look like this:
+It changes nothing else, in the garden or anywhere. A kept buffer's
+comments look like this:
 
 ```
 // viri: 2 error(s), fix them and save again
@@ -263,7 +277,8 @@ check links yet.
 | `VISUAL` | The editor, split on whitespace, with the buffer's path appended |
 | `EDITOR` | The editor when `VISUAL` is unset |
 | `XDG_CONFIG_HOME` | The base directory of the config file |
-| `HOME` | Expands `~/` in the config, and locates the config when `XDG_CONFIG_HOME` is unset |
+| `XDG_STATE_HOME` | The base directory of the [state directory](#state-directory) |
+| `HOME` | Expands `~/` in the config, and locates the config and state directories when their `XDG_` variables are unset |
 
 With neither `VISUAL` nor `EDITOR` set, viri runs `vi`. viri commits
 with the name and email from jj's user config.

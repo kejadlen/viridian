@@ -208,7 +208,7 @@ async fn new(explicit: Option<GardenArg>, parents: &[Prefix]) -> Result<(), miet
         meta.parents.push(garden.resolve(prefix)?);
     }
     let start = crate::buffer::render(&Buffer::new(meta, None));
-    let edited = editor::run(garden.root(), garden.metas(), &start, &id)?;
+    let edited = editor::run(&store()?, garden.root(), garden.metas(), &start, &id)?;
     garden
         .save(
             &Node {
@@ -232,7 +232,7 @@ async fn edit(gardens: &mut Gardens, prefix: &Prefix) -> Result<(), miette::Repo
     let node = garden.load(&id).await?;
     let old_slug = node.meta.slug.clone();
     let start = crate::buffer::render(&Buffer::new(node.meta.clone(), node.body));
-    let edited = editor::run(garden.root(), garden.metas(), &start, &id)?;
+    let edited = editor::run(&store()?, garden.root(), garden.metas(), &start, &id)?;
     garden
         .save(
             &Node {
@@ -250,15 +250,17 @@ async fn edit(gardens: &mut Gardens, prefix: &Prefix) -> Result<(), miette::Repo
 /// the garden already holds the node, else as a new node. A save removes
 /// the recovery file; another failure replaces it.
 async fn recover(gardens: &mut Gardens, prefix: &Prefix) -> Result<(), miette::Report> {
-    let mut held: BTreeMap<NodeId, Utf8PathBuf> = BTreeMap::new();
+    let store = store()?;
+    // Each kept buffer's garden root and path, by node id.
+    let mut held: BTreeMap<NodeId, (Utf8PathBuf, Utf8PathBuf)> = BTreeMap::new();
     for garden in gardens.iter() {
         let root = garden.root();
-        let ids = recovery::ids(root).map_err(|source| RecoveryIo {
+        let kept = store.list(root).map_err(|source| RecoveryIo {
             root: root.to_owned(),
             source,
         })?;
-        for id in ids {
-            held.insert(id, root.to_owned());
+        for (id, path) in kept {
+            held.insert(id, (root.to_owned(), path));
         }
     }
     let ids: BTreeSet<NodeId> = held.keys().copied().collect();
@@ -266,10 +268,9 @@ async fn recover(gardens: &mut Gardens, prefix: &Prefix) -> Result<(), miette::R
         PrefixError::NotFound(prefix) => miette::Report::new(NothingToRecover { prefix }),
         ambiguous => ambiguous.into(),
     })?;
-    let root = held.get(&id).ok_or(GardenNotFound)?.clone();
+    let (root, path) = held.remove(&id).ok_or(GardenNotFound)?;
     let garden = gardens.get_mut(&root).ok_or(GardenNotFound)?;
 
-    let path = recovery::path(&root, &id);
     let text = fs_err::read_to_string(&path).map_err(|source| RecoveryIo {
         root: root.clone(),
         source,
@@ -280,7 +281,7 @@ async fn recover(gardens: &mut Gardens, prefix: &Prefix) -> Result<(), miette::R
         .iter()
         .find(|meta| meta.id == id)
         .map(|meta| meta.slug.clone());
-    let edited = editor::run(&root, garden.metas(), &text, &id)?;
+    let edited = editor::run(&store, &root, garden.metas(), &text, &id)?;
     let verb = if stored_slug.is_some() { "edit" } else { "new" };
     garden
         .save(
@@ -461,10 +462,15 @@ pub struct NothingToRecover {
 }
 
 #[derive(Error, Diagnostic, Debug)]
-#[error("can't use the recovery files in {root}/.viri/recovery")]
+#[error("can't use the kept buffers of the garden at {root}")]
 #[diagnostic(code(viri::cli::recovery_io))]
 pub struct RecoveryIo {
     root: Utf8PathBuf,
     #[source]
     source: std::io::Error,
+}
+
+/// Where failed saves keep their buffers.
+fn store() -> Result<recovery::Store, miette::Report> {
+    Ok(recovery::Store::from_env()?)
 }

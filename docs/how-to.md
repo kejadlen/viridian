@@ -96,8 +96,8 @@ keeps the buffer:
 × saved nothing: the buffer has 2 error(s)
 │   slug (line 6): expected kebab-case: lowercase letters, digits, and hyphens
 │   tags[0] (line 8): tags must be single words without whitespace
-help: the buffer is kept in ~/notes/.viri/recovery/psmstrks.viri; run
-      `viri recover psmstrks` to fix it
+help: the buffer is kept in ~/.local/state/viri/recovery/home%2Fyou%2Fnotes/
+      psmstrks.viri; run `viri recover psmstrks` to fix it
 ```
 
 To pick the edit back up, run the command it names:
@@ -116,9 +116,10 @@ run `viri recover` as many times as you need.
 node some other way since the failed save, the recovered buffer
 replaces that change.
 
-To give up on a failed save instead, delete its file from
-`.viri/recovery/` in the garden. To see which saves are waiting, list
-that directory.
+To give up on a failed save instead, delete the file the error named.
+To see which saves are waiting, list `~/.local/state/viri/recovery/`,
+or `$XDG_STATE_HOME/viri/recovery/` if you set that variable. It holds
+a directory for each garden with failed saves.
 
 ## Drive viri from a script
 

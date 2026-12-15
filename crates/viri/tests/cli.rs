@@ -23,10 +23,33 @@ use jj_lib::settings::UserSettings;
 use jj_lib::workspace::Workspace;
 use tempfile::TempDir;
 
-/// The binary, kept away from the real viri config.
+thread_local! {
+    /// The XDG state directory for the test on this thread, so kept
+    /// buffers never land in the real one. Even when tests share a thread,
+    /// each garden's buffers have a directory of their own.
+    static STATE_HOME: TempDir = TempDir::new().unwrap();
+}
+
+fn state_home() -> Utf8PathBuf {
+    STATE_HOME.with(|dir| Utf8PathBuf::try_from(dir.path().to_owned()).unwrap())
+}
+
+/// Where viri keeps failed saves' buffers for the garden at `root`.
+fn kept_dir(root: &Utf8PathBuf) -> Utf8PathBuf {
+    let root = root.canonicalize_utf8().unwrap();
+    let encoded = root
+        .as_str()
+        .trim_start_matches('/')
+        .replace('%', "%25")
+        .replace('/', "%2F");
+    state_home().join("viri").join("recovery").join(encoded)
+}
+
+/// The binary, kept away from the real viri config and state.
 fn cmd() -> assert_cmd::Command {
     let mut cmd = cargo_bin_cmd!("viri");
     cmd.env("XDG_CONFIG_HOME", "/nonexistent-viri-config");
+    cmd.env("XDG_STATE_HOME", state_home());
     // miette's graphical reports wrap at a width that temp-dir paths can
     // push a message across, splitting the text tests match on.
     cmd.env("NO_GRAPHICS", "1");
@@ -547,10 +570,10 @@ fn new_without_a_slug_keeps_a_recovery_file_and_changes_nothing() {
 
     let meta_after = fs_err::read_to_string(root.join("viri.kdl")).unwrap();
     assert_eq!(meta_before, meta_after);
-    let recovery = root.join(".viri").join("recovery");
-    assert_eq!(fs_err::read_dir(&recovery).unwrap().count(), 1);
-    let gitignore = fs_err::read_to_string(root.join(".gitignore")).unwrap();
-    assert!(gitignore.contains(".viri/"));
+    assert_eq!(fs_err::read_dir(kept_dir(&root)).unwrap().count(), 1);
+    // The buffer is kept outside the garden, so the garden gains nothing.
+    assert!(!root.join(".viri").exists());
+    assert!(!root.join(".gitignore").exists());
 }
 
 #[test]
@@ -680,7 +703,7 @@ fn a_missing_editor_program_fails_loudly() {
 
 /// The garden's one kept buffer: its node id and its text.
 fn kept(root: &Utf8PathBuf) -> (String, String) {
-    let entries: Vec<_> = fs_err::read_dir(root.join(".viri").join("recovery"))
+    let entries: Vec<_> = fs_err::read_dir(kept_dir(root))
         .unwrap()
         .map(Result::unwrap)
         .collect();
@@ -734,12 +757,7 @@ fn recover_saves_a_kept_new_node_and_removes_its_buffer() {
         meta.contains(&format!("node \"{id}\" {{\n    slug \"recovered\"")),
         "{meta}"
     );
-    assert_eq!(
-        fs_err::read_dir(root.join(".viri").join("recovery"))
-            .unwrap()
-            .count(),
-        0
-    );
+    assert_eq!(fs_err::read_dir(kept_dir(&root)).unwrap().count(), 0);
 }
 
 #[test]
@@ -753,7 +771,7 @@ fn recover_without_a_kept_buffer_fails() {
 #[test]
 fn recover_resolves_prefixes_among_kept_buffers_only() {
     let (dir, root) = garden();
-    let recovery = root.join(".viri").join("recovery");
+    let recovery = kept_dir(&root);
     fs_err::create_dir_all(&recovery).unwrap();
     // Files not named `<id>.viri` aren't kept buffers.
     fs_err::write(recovery.join("notes.txt"), "").unwrap();
@@ -771,19 +789,19 @@ fn recover_resolves_prefixes_among_kept_buffers_only() {
 #[test]
 fn unreadable_recovery_files_fail_recover() {
     let (dir, root) = garden();
-    let recovery = root.join(".viri").join("recovery");
+    let recovery = kept_dir(&root);
     fs_err::create_dir_all(&recovery).unwrap();
     // A directory where a kept buffer's file should be can't be read.
     fs_err::create_dir(recovery.join("zkkkkkkk.viri")).unwrap();
     recover(&root, "zk", &noop_editor(&dir))
         .failure()
-        .stderr(predicates::str::contains("can't use the recovery files"));
+        .stderr(predicates::str::contains("can't use the kept buffers"));
 
     fs_err::remove_dir_all(&recovery).unwrap();
     fs_err::write(&recovery, "a file, not a directory").unwrap();
     recover(&root, "zk", &noop_editor(&dir))
         .failure()
-        .stderr(predicates::str::contains("can't use the recovery files"));
+        .stderr(predicates::str::contains("can't use the kept buffers"));
 }
 
 #[test]
@@ -802,7 +820,7 @@ fn quitting_with_parse_errors_keeps_a_recovery_file() {
         .assert()
         .failure()
         .stderr(predicates::str::contains("recovery"));
-    let recovery = root.join(".viri").join("recovery");
+    let recovery = kept_dir(&root);
     let saved_entry = fs_err::read_dir(&recovery)
         .unwrap()
         .next()
@@ -839,12 +857,16 @@ fn an_invalid_buffer_runs_the_editor_once() {
 #[test]
 fn a_recovery_failure_reports_the_lost_buffer() {
     let (dir, root) = garden();
-    fs_err::write(root.join(".viri"), "a file, not a directory").unwrap();
+    // A file where viri's state directory should be.
+    let state_home = dir.path().join("state");
+    fs_err::create_dir(&state_home).unwrap();
+    fs_err::write(state_home.join("viri"), "a file, not a directory").unwrap();
     cmd()
         .args(["new"])
         .arg("--garden")
         .arg(&root)
         .env("VISUAL", noop_editor(&dir))
+        .env("XDG_STATE_HOME", &state_home)
         .assert()
         .failure()
         .stderr(predicates::str::contains(
@@ -853,18 +875,36 @@ fn a_recovery_failure_reports_the_lost_buffer() {
 }
 
 #[test]
-fn the_gitignore_gain_appends_after_a_missing_newline() {
+fn a_non_utf8_xdg_state_home_fails() {
+    use std::os::unix::ffi::OsStrExt as _;
     let (dir, root) = garden();
-    fs_err::write(root.join(".gitignore"), "target").unwrap();
+    cmd()
+        .args(["edit", "z"])
+        .arg("--garden")
+        .arg(&root)
+        .env("VISUAL", noop_editor(&dir))
+        .env("XDG_STATE_HOME", std::ffi::OsStr::from_bytes(b"/bad-\xff"))
+        .assert()
+        .failure()
+        .stderr(predicates::str::contains("state directory"))
+        .stderr(predicates::str::contains("is not valid UTF-8"));
+}
+
+#[test]
+fn the_state_directory_falls_back_to_home() {
+    let (dir, root) = garden();
+    let home = TempDir::new().unwrap();
     cmd()
         .args(["new"])
         .arg("--garden")
         .arg(&root)
         .env("VISUAL", noop_editor(&dir))
+        .env_remove("XDG_STATE_HOME")
+        .env("HOME", home.path())
         .assert()
         .failure();
-    let gitignore = fs_err::read_to_string(root.join(".gitignore")).unwrap();
-    assert_eq!(gitignore, "target\n.viri/\n");
+    let recovery = home.path().join(".local/state/viri/recovery");
+    assert_eq!(fs_err::read_dir(&recovery).unwrap().count(), 1);
 }
 
 #[test]
@@ -951,21 +991,6 @@ fn a_buffer_that_loses_its_fence_is_kept_with_it_restored() {
         fs_err::read_to_string(root.join("viri.kdl")).unwrap(),
         before
     );
-}
-
-#[test]
-fn the_gitignore_gain_appends_after_a_trailing_newline() {
-    let (dir, root) = garden();
-    fs_err::write(root.join(".gitignore"), "target\n").unwrap();
-    cmd()
-        .args(["new"])
-        .arg("--garden")
-        .arg(&root)
-        .env("VISUAL", noop_editor(&dir))
-        .assert()
-        .failure();
-    let gitignore = fs_err::read_to_string(root.join(".gitignore")).unwrap();
-    assert_eq!(gitignore, "target\n.viri/\n");
 }
 
 #[test]
@@ -1276,7 +1301,7 @@ fn a_bad_or_duplicate_href_is_rejected_at_url_href() {
             .env("VISUAL", url_editor(&dir, href))
             .assert()
             .failure();
-        let recovery = root.join(".viri").join("recovery");
+        let recovery = kept_dir(&root);
         let entry = fs_err::read_dir(&recovery)
             .unwrap()
             .next()
@@ -1378,7 +1403,7 @@ fn bad_recipe_fields_are_rejected_naming_the_field() {
             .env("VISUAL", recipe_editor(&dir, &lines))
             .assert()
             .failure();
-        let entry = fs_err::read_dir(root.join(".viri").join("recovery"))
+        let entry = fs_err::read_dir(kept_dir(&root))
             .unwrap()
             .next()
             .unwrap()

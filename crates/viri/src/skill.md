@@ -77,12 +77,13 @@ edit <slug>`, and writes the `node` block to `viri.kdl`. A changed slug
 renames the body file in a commit of its own. `viri.kdl` stays
 uncommitted in `@`; commit it yourself with jj.
 
-If the buffer isn't valid, viri saves nothing and exits nonzero. It
-keeps the buffer in `.viri/recovery/<id>.viri`, with the errors as `//
-viri:` comments just below the opening `---`, each naming its field and
-line, such as `// viri: slug (line 5): required`. The same errors go to
-standard error. viri runs the editor once per command and never reopens
-it on its own.
+If the buffer isn't valid, viri saves nothing and exits nonzero, and
+standard error lists the errors and the kept buffer's path. viri keeps
+the buffer under `$XDG_STATE_HOME/viri/recovery/` (by default
+`~/.local/state/viri/recovery/`), outside the garden, with the errors
+as `// viri:` comments just below the opening `---`. Each names its
+field and line, such as `// viri: slug (line 5): required`. viri runs
+the editor once per command and never reopens it on its own.
 
 `viri recover <prefix>` reopens a kept buffer in the editor. If it's
 valid, viri saves it, as an edit when the node exists and as a new node

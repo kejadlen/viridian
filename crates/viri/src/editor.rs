@@ -17,11 +17,12 @@ use crate::recovery;
 /// Runs the editor once on `text`, a node's edit buffer, and parses and
 /// validates what comes back against the garden's nodes (`garden`).
 ///
-/// An invalid buffer is kept, with its errors as comments, in the node's
-/// recovery file for `viri recover` to reopen, and nothing else changes.
-/// viri never reopens the editor itself, so a script standing in for an
-/// editor runs exactly once.
+/// An invalid buffer is kept in `store`, with its errors as comments, for
+/// `viri recover` to reopen, and nothing else changes. viri never reopens
+/// the editor itself, so a script standing in for an editor runs exactly
+/// once.
 pub fn run(
+    store: &recovery::Store,
     garden_root: &Utf8Path,
     garden: &[NodeMeta],
     text: &str,
@@ -36,7 +37,7 @@ pub fn run(
     let clean = buffer::strip_annotations(&edited);
     buffer::check(&clean, expected_id, garden).map_err(|errors| {
         let annotated = buffer::annotate(&clean, &errors);
-        match recovery::save(garden_root, expected_id, &annotated) {
+        match store.save(garden_root, expected_id, &annotated) {
             Ok(recovery) => EditorError::Invalid {
                 recovery,
                 id: *expected_id,

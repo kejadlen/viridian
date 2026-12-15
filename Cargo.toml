@@ -20,6 +20,7 @@ miette = { version = "*", features = ["fancy"] }
 tempfile = "*"
 thiserror = "*"
 url = "2"
+xdg = "*"
 viri-core = { path = "crates/viri-core" }
 
 [workspace.lints.clippy]
