@@ -13,13 +13,13 @@ fs-err = "*"
 futures = "*"
 getrandom = "*"
 hegeltest = "*"
-jiff = "0.2"
-jj-lib = "=0.47.1"
-kdl = "6"
+jiff = "*"
+jj-lib = "*"
+kdl = "*"
 miette = { version = "*", features = ["fancy"] }
 tempfile = "*"
 thiserror = "*"
-url = "2"
+url = "*"
 xdg = "*"
 viri-core = { path = "crates/viri-core" }
 
