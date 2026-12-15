@@ -213,6 +213,7 @@ pub enum ConfigError {
     Unreadable {
         name: String,
         #[source]
+        #[diagnostic_source]
         source: MetaError,
     },
 }

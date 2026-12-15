@@ -419,6 +419,60 @@ fn a_garden_value_with_a_slash_is_a_path() {
         .success();
 }
 
+/// `cmd` with miette's graphical reports, as a terminal gets them: the
+/// narratable ones `cmd()` asks for leave out a wrapped diagnostic's own
+/// related errors.
+fn graphical(cmd: &mut assert_cmd::Command) -> &mut assert_cmd::Command {
+    cmd.env_remove("NO_GRAPHICS").env("NO_COLOR", "1")
+}
+
+/// A node in `viri.kdl` with no slug.
+fn slugless_node(id: &str) -> String {
+    format!("node \"{id}\" {{\n    created \"2026-11-21T10:00:00Z\"\n}}\n")
+}
+
+#[test]
+fn an_invalid_node_in_viri_kdl_says_what_is_wrong() {
+    let (_dir, root) = bare_garden("broken", &[slugless_node("zkqpmzxy")]);
+    let stderr = failure_stderr(cmd().args(["ls", "--garden"]).arg(&root));
+    assert!(stderr.contains("node zkqpmzxy is invalid"), "{stderr}");
+    assert!(stderr.contains("slug (line 3): required"), "{stderr}");
+}
+
+#[test]
+fn an_invalid_named_garden_says_what_is_wrong() {
+    let (_dir, root) = bare_garden("broken", &[slugless_node("zkqpmzxy")]);
+    let (_config, mut cmd) = configured(&[&root], "");
+    let stderr = failure_stderr(graphical(&mut cmd).args(["ls", "--garden", "broken"]));
+    assert!(
+        stderr.contains("no readable garden is named `broken`"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("slug (line 3): required"), "{stderr}");
+}
+
+#[test]
+fn a_viri_kdl_syntax_error_says_where() {
+    let (_dir, root) = bare_garden("broken", &[]);
+    fs_err::write(root.join("viri.kdl"), "garden \"broken\"\nnode \"zkqp\n").unwrap();
+    let stderr = failure_stderr(graphical(&mut cmd()).args(["ls", "--garden"]).arg(&root));
+    assert!(stderr.contains("failed to parse"), "{stderr}");
+    // kdl's own diagnostic, not just its one-line summary.
+    assert!(
+        stderr.contains("Unexpected newline in single-line quoted string"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn a_duplicate_body_keeps_its_help() {
+    let (_dir, root) = garden();
+    fs_err::write(root.join("zkqpmzxy stale.viri"), "old").unwrap();
+    let stderr = failure_stderr(cmd().args(["show", "zk", "--garden"]).arg(&root));
+    assert!(stderr.contains("has several body files"), "{stderr}");
+    assert!(stderr.contains("remove the stale one"), "{stderr}");
+}
+
 fn settings() -> std::sync::Arc<UserSettings> {
     let mut config = StackedConfig::with_defaults();
     let mut user = ConfigLayer::empty(ConfigSource::User);

@@ -113,11 +113,11 @@ impl Garden {
 #[derive(Error, Diagnostic, Debug)]
 pub enum GardenError {
     #[error(transparent)]
-    #[diagnostic(code(viri_core::garden::meta))]
+    #[diagnostic(transparent)]
     Meta(#[from] MetaError),
 
     #[error(transparent)]
-    #[diagnostic(code(viri_core::garden::body))]
+    #[diagnostic(transparent)]
     Body(#[from] BodiesError),
 
     #[error("no node {0}")]

@@ -180,6 +180,7 @@ pub enum MetaError {
     Parse {
         path: Utf8PathBuf,
         #[source]
+        #[diagnostic_source]
         source: KdlError,
     },
 
