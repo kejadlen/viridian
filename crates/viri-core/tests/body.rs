@@ -254,7 +254,7 @@ async fn open_fails_outside_a_jj_repo() {
     let root = Utf8PathBuf::try_from(dir.path().to_owned()).unwrap();
     assert!(matches!(
         Bodies::open_with(settings(), &root).await,
-        Err(viri_core::body::BodiesError::Load(_))
+        Err(viri_core::body::OpenError::Load(_))
     ));
 }
 
@@ -265,7 +265,7 @@ async fn read_body_fails_when_the_body_is_a_directory() {
     fs_err::create_dir(root.join("zkqpmzxy harissa.viri")).unwrap();
     let err = bodies.read_body(&nid("zkqpmzxy")).unwrap_err();
     assert!(
-        matches!(err, viri_core::body::BodiesError::Io(_)),
+        matches!(err, viri_core::body::ReadBodyError::Io(_)),
         "{err:?}"
     );
     assert_eq!(chain(&err).matches("zkqpmzxy harissa.viri").count(), 1);
@@ -292,7 +292,7 @@ async fn read_body_fails_on_a_non_utf8_file_name() {
     fs_err::write(dir.path().join(name), "content").unwrap();
     let err = bodies.read_body(&nid("zkqpmzxy")).unwrap_err();
     assert!(
-        matches!(err, viri_core::body::BodiesError::NonUtf8Name(_)),
+        matches!(err, viri_core::body::ReadBodyError::NonUtf8Name(_)),
         "{err:?}"
     );
     assert_eq!(chain(&err).matches("bad-").count(), 1, "{}", chain(&err));
@@ -336,7 +336,10 @@ async fn write_fails_when_the_workspace_has_no_working_copy() {
         bodies
             .write_body(&id, None, "harissa", Some("x\n"), "new")
             .await,
-        Err(viri_core::body::BodiesError::NoWorkingCopy)
+        Err(viri_core::body::WriteBodyError {
+            kind: viri_core::body::WriteBodyErrorKind::NoWorkingCopy,
+            ..
+        })
     ));
 }
 
@@ -374,7 +377,7 @@ async fn open_fails_when_the_repo_directory_is_broken() {
     fs_err::remove_dir_all(root.join(".jj").join("repo")).unwrap();
     assert!(matches!(
         Bodies::open_with(settings(), &root).await,
-        Err(viri_core::body::BodiesError::Load(_))
+        Err(viri_core::body::OpenError::Load(_))
     ));
 }
 
@@ -386,7 +389,7 @@ async fn read_body_fails_when_two_files_claim_one_node() {
     fs_err::write(root.join("zkqpmzxy two.viri"), "two").unwrap();
     let err = bodies.read_body(&nid("zkqpmzxy")).unwrap_err();
     assert!(
-        matches!(err, viri_core::body::BodiesError::DuplicateBody { .. }),
+        matches!(err, viri_core::body::ReadBodyError::DuplicateBody { .. }),
         "{err:?}"
     );
     assert_eq!(
@@ -472,12 +475,21 @@ async fn a_stale_working_copy_refuses_to_write() {
     drop(workspace);
 
     let mut bodies = Bodies::open_with(settings(), &root).await.unwrap();
-    assert!(matches!(
-        bodies
-            .write_body(&nid("zkqpmzxy"), None, "harissa", Some("x\n"), "new")
-            .await,
-        Err(viri_core::body::BodiesError::Stale)
-    ));
+    let err = bodies
+        .write_body(&nid("zkqpmzxy"), None, "harissa", Some("x\n"), "new")
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err.kind, viri_core::body::WriteBodyErrorKind::Stale),
+        "{err:?}"
+    );
+    assert!(
+        chain(&err).starts_with(
+            "failed to save the body of node zkqpmzxy: the garden's working copy is behind"
+        ),
+        "{}",
+        chain(&err)
+    );
 }
 
 #[tokio::test]

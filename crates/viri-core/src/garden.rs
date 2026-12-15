@@ -8,7 +8,9 @@ use miette::Diagnostic;
 use thiserror::Error;
 
 use crate::body::Bodies;
-use crate::body::BodiesError;
+use crate::body::OpenError;
+use crate::body::ReadBodyError;
+use crate::body::WriteBodyError;
 use crate::id;
 use crate::id::NodeId;
 use crate::id::Prefix;
@@ -118,7 +120,15 @@ pub enum GardenError {
 
     #[error(transparent)]
     #[diagnostic(transparent)]
-    Body(#[from] BodiesError),
+    OpenBodies(#[from] OpenError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    ReadBody(#[from] ReadBodyError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    WriteBody(#[from] WriteBodyError),
 
     #[error("no node {0}")]
     #[diagnostic(code(viri_core::garden::unknown_node))]

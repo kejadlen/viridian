@@ -73,7 +73,7 @@ pub struct Bodies {
 }
 
 impl Bodies {
-    pub async fn open(root: &Utf8Path) -> Result<Bodies, BodiesError> {
+    pub async fn open(root: &Utf8Path) -> Result<Bodies, OpenError> {
         let settings = Arc::new(load_settings()?);
         Bodies::open_with(settings, root).await
     }
@@ -82,17 +82,17 @@ impl Bodies {
     pub async fn open_with(
         settings: Arc<UserSettings>,
         root: &Utf8Path,
-    ) -> Result<Bodies, BodiesError> {
+    ) -> Result<Bodies, OpenError> {
         let loader = DefaultWorkspaceLoaderFactory
             .create(root.as_std_path())
-            .map_err(|err| BodiesError::Load(Box::new(err)))?;
+            .map_err(|err| OpenError::Load(Box::new(err)))?;
         let workspace = loader
             .load(
                 &settings,
                 &default_backend_factories(),
                 &default_working_copy_factories(),
             )
-            .map_err(|err| BodiesError::Load(Box::new(err)))?;
+            .map_err(|err| OpenError::Load(Box::new(err)))?;
         let repo = workspace
             .repo_loader()
             .load_at_head(Some(workspace.workspace_name()))
@@ -110,12 +110,12 @@ impl Bodies {
 
     /// Reads a node's body from the working copy, or `None` when the node has
     /// no body file.
-    pub fn read_body(&self, id: &NodeId) -> Result<Option<String>, BodiesError> {
+    pub fn read_body(&self, id: &NodeId) -> Result<Option<String>, ReadBodyError> {
         let paths = body_paths(&self.root, id)?;
         match paths.as_slice() {
             [] => Ok(None),
             [path] => Ok(Some(fs_err::read_to_string(path)?)),
-            _ => Err(BodiesError::DuplicateBody { id: *id, paths }),
+            _ => Err(ReadBodyError::DuplicateBody { id: *id, paths }),
         }
     }
 
@@ -131,7 +131,20 @@ impl Bodies {
         new_slug: &str,
         content: Option<&str>,
         verb: &str,
-    ) -> Result<(), BodiesError> {
+    ) -> Result<(), WriteBodyError> {
+        self.write_body_steps(id, old_slug, new_slug, content, verb)
+            .await
+            .map_err(|kind| WriteBodyError { id: *id, kind })
+    }
+
+    async fn write_body_steps(
+        &mut self,
+        id: &NodeId,
+        old_slug: Option<&str>,
+        new_slug: &str,
+        content: Option<&str>,
+        verb: &str,
+    ) -> Result<(), WriteBodyErrorKind> {
         self.snapshot().await?;
 
         let store = self.repo.store().clone();
@@ -222,7 +235,7 @@ impl Bodies {
         let new_wc_id = repo
             .view()
             .get_wc_commit_id(&workspace_name)
-            .ok_or(BodiesError::NoWorkingCopy)?
+            .ok_or(WriteBodyErrorKind::NoWorkingCopy)?
             .clone();
         let new_wc = self.repo.store().get_commit_async(&new_wc_id).await?;
         self.workspace
@@ -234,7 +247,7 @@ impl Bodies {
 
     /// Snapshots the working copy into `@`, so hand edits made with jj are
     /// part of `@` before viri inserts commits below it.
-    async fn snapshot(&mut self) -> Result<(), BodiesError> {
+    async fn snapshot(&mut self) -> Result<(), WriteBodyErrorKind> {
         let workspace_name = self.workspace.workspace_name().to_owned();
         let mut repo = self.repo.clone();
         let mut locked_ws = self.workspace.start_working_copy_mutation().await?;
@@ -248,7 +261,7 @@ impl Bodies {
                 wc_commit = crate::body::wc_commit(&repo, &workspace_name).await?;
             }
             WorkingCopyFreshness::WorkingCopyStale | WorkingCopyFreshness::SiblingOperation => {
-                return Err(BodiesError::Stale);
+                return Err(WriteBodyErrorKind::Stale);
             }
         }
 
@@ -283,7 +296,7 @@ impl Bodies {
     }
 }
 
-fn body_paths(root: &Utf8Path, id: &NodeId) -> Result<Vec<Utf8PathBuf>, BodiesError> {
+fn body_paths(root: &Utf8Path, id: &NodeId) -> Result<Vec<Utf8PathBuf>, ReadBodyError> {
     let prefix = format!("{id} ");
     let mut paths = Vec::new();
     for entry in fs_err::read_dir(root)? {
@@ -346,16 +359,16 @@ async fn detached_commit(
 async fn wc_commit(
     repo: &Arc<ReadonlyRepo>,
     workspace_name: &WorkspaceName,
-) -> Result<Commit, BodiesError> {
+) -> Result<Commit, WriteBodyErrorKind> {
     let Some(id) = repo.view().get_wc_commit_id(workspace_name) else {
-        return Err(BodiesError::NoWorkingCopy);
+        return Err(WriteBodyErrorKind::NoWorkingCopy);
     };
     Ok(repo.store().get_commit_async(id).await?)
 }
 
 /// Builds user settings from jj's defaults, the environment, and jj's user
 /// config files, so viri's commits carry the same identity as jj's.
-fn load_settings() -> Result<UserSettings, BodiesError> {
+fn load_settings() -> Result<UserSettings, SettingsError> {
     let mut config = StackedConfig::with_defaults();
 
     let mut env = ConfigLayer::empty(ConfigSource::EnvBase);
@@ -369,14 +382,14 @@ fn load_settings() -> Result<UserSettings, BodiesError> {
     }
     config.add_layer(env);
 
-    for path in user_config_paths().map_err(BodiesError::JjConfigFiles)? {
-        if present(&path).map_err(BodiesError::JjConfigFiles)? {
+    for path in user_config_paths().map_err(SettingsError::JjConfigFiles)? {
+        if present(&path).map_err(SettingsError::JjConfigFiles)? {
             config.add_layer(ConfigLayer::load_from_file(ConfigSource::User, path)?);
         }
     }
 
     let home = std::env::home_dir();
-    UserSettings::from_config_and_home_dir(config, home).map_err(BodiesError::ConfigGet)
+    UserSettings::from_config_and_home_dir(config, home).map_err(SettingsError::ConfigGet)
 }
 
 fn hostname() -> String {
@@ -441,32 +454,25 @@ fn present(path: &Path) -> std::io::Result<bool> {
     }
 }
 
+/// Why [`Bodies::open`] or [`Bodies::open_with`] failed.
 #[derive(Error, Diagnostic, Debug)]
-pub enum BodiesError {
+pub enum OpenError {
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    Settings(#[from] SettingsError),
+
     #[error("failed to load the garden's jj repo")]
     #[diagnostic(code(viri_core::body::load))]
     Load(#[source] Box<dyn std::error::Error + Send + Sync>),
 
-    /// camino's message already names the path.
-    #[error("can't name a body file")]
-    #[diagnostic(code(viri_core::body::non_utf8_name))]
-    NonUtf8Name(#[from] camino::FromPathBufError),
+    #[error("failed to load the latest operation of the garden's jj repo")]
+    #[diagnostic(code(viri_core::body::load_operation))]
+    LoadOperation(#[from] RepoLoaderError),
+}
 
-    #[error("node {id} has several body files: {}", .paths.iter().map(|p| p.to_string()).collect::<Vec<_>>().join(", "))]
-    #[diagnostic(
-        code(viri_core::body::duplicate),
-        help("two body files with the same change id are an error; remove the stale one")
-    )]
-    DuplicateBody { id: NodeId, paths: Vec<Utf8PathBuf> },
-
-    #[error("the garden's working copy is behind the repo; run `jj st` to bring it up to date")]
-    #[diagnostic(code(viri_core::body::stale))]
-    Stale,
-
-    #[error("the garden's jj repo has no working copy for this workspace")]
-    #[diagnostic(code(viri_core::body::no_working_copy))]
-    NoWorkingCopy,
-
+/// Why jj's user settings couldn't be built.
+#[derive(Error, Diagnostic, Debug)]
+pub enum SettingsError {
     #[error("failed to load jj config")]
     #[diagnostic(code(viri_core::body::config))]
     Config(#[from] ConfigLoadError),
@@ -482,42 +488,85 @@ pub enum BodiesError {
     #[error("failed to read a jj config value")]
     #[diagnostic(code(viri_core::body::config_value))]
     ConfigGet(#[from] ConfigGetError),
+}
+
+/// Why [`Bodies::read_body`] failed.
+#[derive(Error, Diagnostic, Debug)]
+pub enum ReadBodyError {
+    /// camino's message already names the path.
+    #[error("can't name a body file")]
+    #[diagnostic(code(viri_core::body::non_utf8_name))]
+    NonUtf8Name(#[from] camino::FromPathBufError),
+
+    #[error("node {id} has several body files: {}", .paths.iter().map(|p| p.to_string()).collect::<Vec<_>>().join(", "))]
+    #[diagnostic(
+        code(viri_core::body::duplicate),
+        help("two body files with the same change id are an error; remove the stale one")
+    )]
+    DuplicateBody { id: NodeId, paths: Vec<Utf8PathBuf> },
+
+    /// fs_err's message already names the path.
+    #[error(transparent)]
+    #[diagnostic(code(viri_core::body::read))]
+    Io(#[from] std::io::Error),
+}
+
+/// Why [`Bodies::write_body`] failed: which node, and the step that broke.
+#[derive(Error, Diagnostic, Debug)]
+#[error("failed to save the body of node {id}")]
+#[diagnostic(code(viri_core::body::write))]
+pub struct WriteBodyError {
+    pub id: NodeId,
+    #[source]
+    #[diagnostic_source]
+    pub kind: WriteBodyErrorKind,
+}
+
+/// The step of [`Bodies::write_body`] that broke. Within a save each jj
+/// error type means one thing, so `?` picks the variant.
+#[derive(Error, Diagnostic, Debug)]
+pub enum WriteBodyErrorKind {
+    #[error("the garden's working copy is behind the repo; run `jj st` to bring it up to date")]
+    #[diagnostic(code(viri_core::body::stale))]
+    Stale,
+
+    #[error("the garden's jj repo has no working copy for this workspace")]
+    #[diagnostic(code(viri_core::body::no_working_copy))]
+    NoWorkingCopy,
 
     #[error("failed to update the garden's working copy")]
     #[diagnostic(code(viri_core::body::working_copy))]
-    WorkingCopy(#[from] WorkingCopyStateError),
+    UpdateWorkingCopy(#[from] WorkingCopyStateError),
+
+    #[error("failed to check whether the garden's working copy is stale")]
+    #[diagnostic(code(viri_core::body::check_stale))]
+    CheckStale(#[from] OpStoreError),
+
+    #[error("failed to reload the garden's jj repo")]
+    #[diagnostic(code(viri_core::body::reload))]
+    Reload(#[from] RepoLoaderError),
 
     #[error("failed to snapshot the garden's working copy")]
     #[diagnostic(code(viri_core::body::snapshot))]
     Snapshot(#[from] SnapshotError),
 
-    #[error("failed to check out the working copy after saving")]
-    #[diagnostic(code(viri_core::body::checkout))]
-    Checkout(#[from] CheckoutError),
-
-    #[error("the jj repo is inconsistent: {0}")]
-    #[diagnostic(code(viri_core::body::backend))]
-    Backend(#[from] BackendError),
-
-    #[error("failed to load or reload the garden's repo")]
-    #[diagnostic(code(viri_core::body::repo))]
-    Repo(#[from] RepoLoaderError),
-
-    #[error("failed to read repo history")]
-    #[diagnostic(code(viri_core::body::op_store))]
-    OpStore(#[from] OpStoreError),
-
-    #[error("failed to commit viri's changes")]
-    #[diagnostic(code(viri_core::body::transaction))]
-    Transaction(#[from] TransactionCommitError),
+    /// jj's message names the object and whether reading or writing it
+    /// failed.
+    #[error(transparent)]
+    #[diagnostic(code(viri_core::body::store))]
+    Store(#[from] BackendError),
 
     #[error("refused to rewrite the root commit")]
     #[diagnostic(code(viri_core::body::rewrite_root))]
     RewriteRoot(#[from] RewriteRootCommit),
 
-    #[error(transparent)]
-    #[diagnostic(code(viri_core::body::io))]
-    Io(#[from] std::io::Error),
+    #[error("failed to commit viri's changes")]
+    #[diagnostic(code(viri_core::body::commit))]
+    Commit(#[from] TransactionCommitError),
+
+    #[error("failed to check out the working copy after saving")]
+    #[diagnostic(code(viri_core::body::checkout))]
+    Checkout(#[from] CheckoutError),
 }
 
 #[cfg(test)]
@@ -666,7 +715,7 @@ mod tests {
         set_env("JJ_CONFIG", None);
         set_env("JJ_CONFIG_DIR", Some(dir.path().to_str().unwrap()));
         let err = load_settings().unwrap_err();
-        assert!(matches!(err, BodiesError::JjConfigFiles(_)), "{err:?}");
+        assert!(matches!(err, SettingsError::JjConfigFiles(_)), "{err:?}");
         set_env("JJ_CONFIG_DIR", None);
     }
 
@@ -682,7 +731,7 @@ mod tests {
             Some(dir.path().join("file/config.toml").to_str().unwrap()),
         );
         let err = load_settings().unwrap_err();
-        assert!(matches!(err, BodiesError::JjConfigFiles(_)), "{err:?}");
+        assert!(matches!(err, SettingsError::JjConfigFiles(_)), "{err:?}");
         set_env("JJ_CONFIG", None);
     }
 
