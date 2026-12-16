@@ -212,7 +212,7 @@ You now have a garden with a recipe and an entry under it. From here:
 
 - [How-to guides](how-to.md) cover several gardens, recipes with
   sources, and scripting viri.
-- The [reference](reference.md) lists every command, field, and
-  component.
+- The [reference](reference.md) lists every command, and
+  [components](components.md) every field and component.
 - [Concepts](concepts.md) explains how nodes, components, and storage
   fit together.

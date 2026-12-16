@@ -17,8 +17,11 @@ static site, and the iOS app come later.
   building `viri` to your first entry
 - [How-to guides](docs/how-to.md): several gardens, recipes with
   sources, fixing a failed save, and scripting viri
-- [Reference](docs/reference.md): commands, the config file, the edit
-  buffer, and every component's fields and rules
+- [Reference](docs/reference.md): commands, the config file, and the
+  edit buffer
+- [Data model](docs/data-model.md): what a node is made of, which file
+  holds each part, and how nodes point at each other
+- [Components](docs/components.md): every component's fields and rules
 - [Concepts](docs/concepts.md): nodes, components, entries, and why
   bodies and metadata are stored apart
 

@@ -2,7 +2,8 @@
 
 These guides assume you have a garden and know `viri new` and `viri
 edit`. If you don't, start with the [tutorial](tutorial.md). The
-[reference](reference.md) has every field and rule these guides use.
+[reference](reference.md) and [components](components.md) have every
+command, field, and rule these guides use.
 
 - [Use several gardens](#use-several-gardens)
 - [Record a recipe with its source](#record-a-recipe-with-its-source)

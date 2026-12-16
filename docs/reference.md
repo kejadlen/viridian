@@ -1,8 +1,10 @@
 # viri reference
 
-This page describes the `viri` command line, its files, and the
-components it validates. It covers the build in this checkout. Run
+This page describes the `viri` command line, its config and state
+files, and the edit buffer. It covers the build in this checkout. Run
 `viri --help` or `viri <command> --help` for the build you have.
+[Data model](data-model.md) describes a garden's files and
+[Components](components.md) every field viri validates.
 
 ## Commands
 
@@ -81,19 +83,6 @@ default "personal"
 Each line takes exactly one string argument, with no properties and
 no `{ }` block. Any other node is an error.
 
-## Garden layout
-
-A garden is a directory that holds the following:
-
-| Path | Contents |
-|---|---|
-| `viri.kdl` | The garden's name and every node's metadata |
-| `.jj/` | The jj repo that versions the bodies |
-| `<id> <slug>.viri` | A node's body, in markdown |
-
-viri finds a body by the id before the first space in its filename. The
-slug in a filename is cosmetic. A node without a body has no body file.
-
 ## State directory
 
 viri keeps the buffers of failed saves in its state directory,
@@ -108,30 +97,6 @@ leading `/` dropped and each `/` and `%` percent-encoded:
 
 Each file is `<id>.viri`, holding one node's buffer with its errors as
 comments. Other files in the directory are ignored.
-
-## viri.kdl
-
-`viri.kdl` is a `garden` line followed by one `node` block per node, in
-creation order:
-
-```kdl
-garden "personal"
-
-node "psmstrks" {
-    slug "cold-sesame-noodles"
-    created "2026-12-15T04:11:46Z"
-    tags "dinner"
-    source "yzuqzpqu"
-    recipe {
-        yield "4 servings"
-        time "active" "20 mins"
-    }
-}
-```
-
-The garden's name is the `garden` line. Inside a `node` block, `slug`
-and `created` are required, and every other child is a component. viri
-writes every string value quoted.
 
 ## Edit buffer
 
@@ -149,10 +114,11 @@ tags "dinner"
 ```
 
 The frontmatter is an `id` line followed by the node's block from
-`viri.kdl`. The buffer accepts bare strings, so `tags dinner` reads the
-same as `tags "dinner"`. The `id` line is optional, but when present it
-must match the node being edited. `viri new` writes `slug ""` to be
-filled in.
+[`viri.kdl`](data-model.md#virikdl), with the
+[components](components.md) it carries. The buffer accepts bare
+strings, so `tags dinner` reads the same as `tags "dinner"`. The `id`
+line is optional, but when present it must match the node being edited.
+`viri new` writes `slug ""` to be filled in.
 
 Everything after the closing `---` line is the body. An empty body
 saves as no body, and deletes an existing body file.
@@ -198,83 +164,6 @@ kept buffer. The errors on standard error carry the same lines.
 deleting. A recovered buffer saves as an edit when its node's garden
 holds the node, and as a new node otherwise. A successful save deletes
 the kept buffer.
-
-## Core fields
-
-| Field | Required | Rule |
-|---|---|---|
-| `slug` | Yes | Kebab-case: lowercase ASCII letters, digits, and single hyphens, not starting or ending with a hyphen |
-| `created` | Yes | An RFC 3339 timestamp |
-
-## Components
-
-A component this build doesn't know is an error when it's added in the
-buffer. A component the stored node already carries is kept and
-written back unchanged, even when this build doesn't know it. Each
-component below appears at most once unless the table says it repeats.
-
-### tags
-
-```kdl
-tags "dinner"
-tags "weeknight"
-```
-
-Repeats. Each value is one word with no whitespace.
-
-### parent
-
-```kdl
-parent "qmplyuym"
-```
-
-Repeats. Each value is the full id of a node in the same garden. A
-node can't list the same parent twice.
-
-### source
-
-```kdl
-source "yzuqzpqu"
-```
-
-Repeats. Each value is the full id of a node in the same garden that
-has a [`url`](#url) component: where this node came from. Any node can
-cite sources. A node can't list the same source twice.
-
-### url
-
-```kdl
-url {
-    href "https://thewoksoflife.com/sesame-noodles/"
-}
-```
-
-| Field | Required | Rule |
-|---|---|---|
-| `href` | Yes | An absolute `http` or `https` URL with a host, used by no other node in the garden. URLs are compared after parsing, so a host's case doesn't make two URLs differ. |
-
-Unknown fields are errors.
-
-### recipe
-
-```kdl
-recipe {
-    yield "4 servings"
-    time "active" "20 mins"
-    time "total" "30 mins"
-}
-```
-
-| Field | Required | Rule |
-|---|---|---|
-| `yield` | No | Non-empty text |
-| `time` | No, repeats | A name and a value, both non-empty text. Names are distinct. |
-
-Unknown fields are errors. A recipe cites where it came from with the
-node's own [`source`](#source); a `source` inside `recipe`, which
-earlier builds accepted, is an error that says so. By convention, ingredients and directions go
-in the body under `## Ingredients` and `## Directions`; viri doesn't
-check them.
 
 ## Links
 
