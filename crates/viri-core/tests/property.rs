@@ -325,11 +325,12 @@ fn garden_text(tc: &TestCase) -> GeneratedGarden {
             .collect();
         let mut block =
             format!("node \"{id}\" {{\n    slug \"{slug}\"\n    created \"{created}\"\n");
-        for tag in &tags {
-            block.push_str(&format!("    tags \"{tag}\"\n"));
-        }
-        for parent in &parents {
-            block.push_str(&format!("    parent \"{parent}\"\n"));
+        // The canonical form: each list on one line, or absent when empty.
+        for (name, values) in [("tags", &tags), ("parents", &parents)] {
+            if !values.is_empty() {
+                let quoted: Vec<String> = values.iter().map(|v| format!("\"{v}\"")).collect();
+                block.push_str(&format!("    {name} {}\n", quoted.join(" ")));
+            }
         }
         block.push_str("}\n");
         blocks.push(block);

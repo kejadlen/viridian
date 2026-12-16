@@ -60,7 +60,10 @@ fn shortest_prefixes_resolve_back_to_their_id(tc: TestCase) {
 /// argument, a numeric property, and sometimes a child.
 fn component(tc: &TestCase) -> kdl::KdlNode {
     let name = tc.draw(gs::from_regex("[a-z]{1,8}").filter(|name: &String| {
-        !["id", "slug", "created", "tags", "parent", "source"].contains(&name.as_str())
+        ![
+            "id", "slug", "created", "tags", "parent", "parents", "source", "sources",
+        ]
+        .contains(&name.as_str())
     }));
     let value = tc.draw(gs::from_regex("[ -~\t\n]{0,20}"));
     let count = tc.draw(gs::integers::<i64>());
@@ -202,10 +205,10 @@ fn bare_and_quoted_strings_parse_identically(tc: TestCase) {
             text.push_str(&format!("tags {}\n", quote(tag)));
         }
         for parent in &parents {
-            text.push_str(&format!("parent {}\n", quote(&parent.to_string())));
+            text.push_str(&format!("parents {}\n", quote(&parent.to_string())));
         }
         for source in &sources {
-            text.push_str(&format!("source {}\n", quote(&source.to_string())));
+            text.push_str(&format!("sources {}\n", quote(&source.to_string())));
         }
         text.push_str("---\n");
         text

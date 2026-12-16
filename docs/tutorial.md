@@ -104,7 +104,7 @@ The buffer already names the parent:
 id "wklnzrsz"
 slug ""
 created "2026-12-15T04:11:55Z"
-parent "psmstrks"
+parents "psmstrks"
 ---
 ```
 
@@ -115,7 +115,7 @@ Fill in the slug and write a note:
 id "wklnzrsz"
 slug "first-try"
 created "2026-12-15T04:11:55Z"
-parent "psmstrks"
+parents "psmstrks"
 ---
 Too much chili oil.
 ```

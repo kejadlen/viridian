@@ -5,15 +5,15 @@ validates, with their fields and rules. A node's metadata, in
 `viri.kdl` and in the edit buffer, is made of these.
 [Data model](data-model.md) shows how they fit together.
 
-| Name | Form | Repeats | Points at |
+| Name | Form | Values | Points at |
 |---|---|---|---|
-| [`slug`](#core-fields) | `slug "<kebab-case>"` | No | |
-| [`created`](#core-fields) | `created "<RFC 3339>"` | No | |
-| [`tags`](#tags) | `tags "<word>"` | Yes | |
-| [`parent`](#parent) | `parent "<id>"` | Yes | Any node |
-| [`source`](#source) | `source "<id>"` | Yes | A node with a `url` |
-| [`url`](#url) | `url { href "<url>" }` | No | |
-| [`recipe`](#recipe) | `recipe { ... }` | No | |
+| [`slug`](#core-fields) | `slug "<kebab-case>"` | One | |
+| [`created`](#core-fields) | `created "<RFC 3339>"` | One | |
+| [`tags`](#tags) | `tags "<word>" ...` | One or more | |
+| [`parents`](#parents) | `parents "<id>" ...` | One or more | Any node |
+| [`sources`](#sources) | `sources "<id>" ...` | One or more | A node with a `url` |
+| [`url`](#url) | `url { href "<url>" }` | A block | |
+| [`recipe`](#recipe) | `recipe { ... }` | A block | |
 
 ## Core fields
 
@@ -31,38 +31,56 @@ an error.
 A component this build doesn't know is an error when it's added in the
 buffer. A component the stored node already carries is kept and
 written back unchanged, even when this build doesn't know it. Each
-component appears at most once unless its section says it repeats.
+component appears at most once.
 
 A component that points at another node takes the node's full id, not
 a prefix, and the node must be in the same garden.
 
+## Lists
+
+`tags`, `parents`, and `sources` are lists. Each takes one or more
+values on one line, such as `tags "dinner" "weeknight"`. A list may
+also be split across several lines of the same name, which read as one
+list; viri writes it back as one line. Errors name a value by its
+position in the whole list, such as `tags[2]`.
+
+Earlier builds wrote `parent` and `source`, one id per line. Those
+names are now errors that name their replacement, so rename them
+before editing an old garden:
+
+```sh
+sed -E 's/^( *)(parent|source) /\1\2s /' viri.kdl > viri.kdl.new &&
+    mv viri.kdl.new viri.kdl
+```
+
+A node with several old lines ends up with several `parents` lines,
+which is valid; its next save folds them into one.
+
 ## tags
 
 ```kdl
-tags "dinner"
-tags "weeknight"
+tags "dinner" "weeknight"
 ```
 
-Repeats. Each value is one word with no whitespace.
+Each value is one word with no whitespace.
 
-## parent
+## parents
 
 ```kdl
-parent "qmplyuym"
+parents "qmplyuym" "wopxuwkn"
 ```
 
-Repeats. Each value is the id of another node. A node can't list the
-same parent twice. A node with parents is an entry under each of them.
+Each value is the id of another node, listed at most once. A node with
+parents is an entry under each of them.
 
-## source
+## sources
 
 ```kdl
-source "yzuqzpqu"
+sources "yzuqzpqu"
 ```
 
-Repeats. Each value is the id of a node with a [`url`](#url)
-component: where this node came from. Any node can cite sources. A
-node can't list the same source twice.
+Each value is the id of a node with a [`url`](#url) component, listed
+at most once: where this node came from. Any node can cite sources.
 
 ## url
 
@@ -77,7 +95,7 @@ url {
 | `href` | Yes | An absolute `http` or `https` URL with a host, used by no other node in the garden. URLs are compared after parsing, so a host's case doesn't make two URLs differ. |
 
 Unknown fields are errors. A node with a `url` is a url node, which
-other nodes cite with [`source`](#source). It usually has no body.
+other nodes cite with [`sources`](#sources). It usually has no body.
 
 ## recipe
 
@@ -95,7 +113,7 @@ recipe {
 | `time` | No, repeats | A name and a value, both non-empty text. Names are distinct. |
 
 Unknown fields are errors. A recipe cites where it came from with the
-node's own [`source`](#source); a `source` inside `recipe`, which
+node's own [`sources`](#sources); a `source` inside `recipe`, which
 earlier builds accepted, is an error that says so. By convention,
 ingredients and directions go in the body under `## Ingredients` and
 `## Directions`; viri doesn't check them.

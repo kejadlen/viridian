@@ -62,7 +62,7 @@ async fn garden() -> (TempDir, Garden) {
         "node \"tsrqponm\" {\n",
         "    slug \"pending-body\"\n",
         "    created \"2026-11-21T10:01:00Z\"\n",
-        "    parent \"zkqpmzxy\"\n",
+        "    parents \"zkqpmzxy\"\n",
         "}\n",
     ))
     .await;

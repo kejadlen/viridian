@@ -95,14 +95,26 @@ impl Frontmatter {
             return Some(block::line_of(&self.source, field));
         }
         let (field, index) = split_index(path)?;
-        let name = match field {
-            "parents" => "parent",
-            "sources" => "source",
-            other => other,
-        };
-        let node = find(self.doc.nodes(), name, index)?;
+        let node = match field {
+            "tags" | "parents" | "sources" => find_value(self.doc.nodes(), field, index),
+            other => find(self.doc.nodes(), other, index),
+        }?;
         Some(block::line_of(&self.source, node))
     }
+}
+
+/// The line of list field `name` that holds its `index`th value. A line
+/// counts one per value, and a line with none counts one, as
+/// `block::parse` numbers them.
+fn find_value<'a>(nodes: &'a [KdlNode], name: &str, index: usize) -> Option<&'a KdlNode> {
+    let mut seen = 0_usize;
+    nodes
+        .iter()
+        .filter(|node| node.name().value() == name)
+        .find(|node| {
+            seen = seen.saturating_add(node.entries().len().max(1));
+            index < seen
+        })
 }
 
 /// Splits `parents[1]` into `("parents", 1)`; a bare name has index 0.
@@ -296,7 +308,7 @@ mod tests {
                 "slug \"harissa\"\n",
                 "created \"2026-11-21T10:00:00Z\"\n",
                 "tags \"recipe\"\n",
-                "parent \"qmplyuym\"\n",
+                "parents \"qmplyuym\"\n",
                 "---\n",
                 "Blend.\n",
             )
@@ -378,9 +390,9 @@ mod tests {
             "---\n",
             "id zkqpmzxy\n",
             "slug Not-Kebab\n",
-            "tags ok\n",
-            "tags \"two words\"\n",
-            "parent qmplyuym\n",
+            "tags ok \"two words\"\n",
+            "tags fine \"three more words\"\n",
+            "parents qmplyuym\n",
             "---\n",
         );
         let errors: Vec<String> = check(text, &id(), &[])
@@ -393,7 +405,8 @@ mod tests {
             [
                 "slug (line 3): expected kebab-case: lowercase letters, digits, and hyphens",
                 "created: required",
-                "tags[1] (line 5): tags must be single words without whitespace",
+                "tags[1] (line 4): tags must be single words without whitespace",
+                "tags[3] (line 5): tags must be single words without whitespace",
                 "parents[0] (line 6): unknown node id qmplyuym",
             ]
         );

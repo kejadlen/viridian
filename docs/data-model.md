@@ -13,7 +13,7 @@ including the planned sync storage that will replace `viri.kdl`.
 | id | The `node` line in `viri.kdl`, and the start of the body's filename | Yes | No |
 | `slug` | `viri.kdl`, and cosmetically the body's filename | Yes | No |
 | `created` | `viri.kdl` | Yes | No |
-| Components, such as `tags`, `parent`, `source`, `url`, and `recipe` | `viri.kdl` | No | Some |
+| Components, such as `tags`, `parents`, `sources`, `url`, and `recipe` | `viri.kdl` | No | Some |
 | Body | `<id> <slug>.viri`, in markdown | No | No |
 
 A node belongs to the garden whose `viri.kdl` holds it. The garden
@@ -59,7 +59,7 @@ node "psmstrks" {
     slug "cold-sesame-noodles"
     created "2026-12-15T04:11:46Z"
     tags "dinner"
-    source "yzuqzpqu"
+    sources "yzuqzpqu"
     recipe {
         yield "4 servings"
         time "active" "20 mins"
@@ -69,14 +69,14 @@ node "psmstrks" {
 node "kwtnrolm" {
     slug "cooked-for-friends"
     created "2026-12-15T05:30:00Z"
-    parent "psmstrks"
+    parents "psmstrks"
 }
 ```
 
 The garden's name is the `garden` line. Inside a `node` block, `slug`
 and `created` are required, and every other child is a component. viri
 writes every string value quoted, and writes a block's children in this
-order: `slug`, `created`, `tags`, `parent`, `source`, then every other
+order: `slug`, `created`, `tags`, `parents`, `sources`, then every other
 component in the order the node has them.
 
 The edit buffer uses the same form: an `id` line, then the node's block.
@@ -87,15 +87,15 @@ Three things in a node can name another node:
 
 | Pointer | Written as | Target | Checked |
 |---|---|---|---|
-| `parent` | `parent "<id>"` | Any node in the same garden | On save |
-| `source` | `source "<id>"` | A node with a `url` component, in the same garden | On save |
+| `parents` | `parents "<id>" ...` | Any node in the same garden | On save |
+| `sources` | `sources "<id>" ...` | A node with a `url` component, in the same garden | On save |
 | Body link | `[text](viri:<id>)` | Any node | Not yet |
 
 The garden above, drawn as a graph:
 
 ```
-cooked-for-friends ──parent──▶ cold-sesame-noodles ──source──▶ woks-of-life-sesame-noodles
-                               (recipe)                          (url)
+cooked-for-friends ──parents──▶ cold-sesame-noodles ──sources──▶ woks-of-life-sesame-noodles
+                                (recipe)                           (url)
 ```
 
 Parents make the garden a directed acyclic graph: a node can have

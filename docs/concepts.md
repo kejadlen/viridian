@@ -39,8 +39,9 @@ leak check are the systems that act on components.
 
 ## Parents and entries
 
-A `parent` component points at another node. A node can have several
-parents, so the garden is a directed acyclic graph rather than a tree.
+A node's `parents` component lists the nodes it sits under. A node can
+have several parents, so the garden is a directed acyclic graph rather
+than a tree.
 
 An **entry** is a node with parents, and nothing more. Entries record
 what happened to their parents' subjects over time, ordered by
@@ -53,7 +54,7 @@ carry its own components and have entries of its own.
 Much of what goes in a garden comes from somewhere on the web: a
 recipe from a food blog, a video to watch, a restaurant's site. The URL
 lives on a **url node** of its own, and any node that came from it
-cites it with a `source` component. Because the url node is shared, two
+cites it in its `sources` component. Because the url node is shared, two
 nodes from the same page point at one node instead of copying the URL,
 and a URL is in a garden at most once. A node can cite several sources.
 

@@ -10,7 +10,7 @@ files, and the edit buffer. It covers the build in this checkout. Run
 
 | Command | Effect |
 |---|---|
-| `viri new [<prefix>...]` | Opens the editor on a new node, with a `parent` component for each id prefix given, and prints the new node's short id and slug |
+| `viri new [<prefix>...]` | Opens the editor on a new node, with a `parents` line listing each id prefix given, and prints the new node's short id and slug |
 | `viri edit <prefix>` | Opens the editor on an existing node |
 | `viri ls` | Lists each node's short id, slug, and tags |
 | `viri show <prefix>` | Prints a node in the edit buffer's format |

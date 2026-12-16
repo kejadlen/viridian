@@ -213,7 +213,7 @@ node "qmplyuym" {
 node "wopxuwkn" {
     slug "first-slice"
     created "2026-11-20T05:12:49Z"
-    parent "qmplyuym"
+    parents "qmplyuym"
     restaurant {
         url "https://example.com"
     }
@@ -282,12 +282,12 @@ node "wopxuwkn" {
                 "created (line 5): `created` appears twice",
             ),
             (
-                "garden \"ai\"\nnode \"qmplyuym\" {\n    slug \"a\"\n    created \"2026-11-20T14:46:41Z\"\n    parent \"nope\"\n}\n",
+                "garden \"ai\"\nnode \"qmplyuym\" {\n    slug \"a\"\n    created \"2026-11-20T14:46:41Z\"\n    parents \"nope\"\n}\n",
                 "parents[0] (line 5): `nope`: invalid node id",
             ),
             (
-                "garden \"ai\"\nnode \"qmplyuym\" {\n    slug \"a\"\n    created \"2026-11-20T14:46:41Z\"\n    tags \"a\" \"b\"\n}\n",
-                "tags[0] (line 5): `tags` expects exactly one argument",
+                "garden \"ai\"\nnode \"qmplyuym\" {\n    slug \"a\"\n    created \"2026-11-20T14:46:41Z\"\n    tags 1\n}\n",
+                "tags[0] (line 5): `tags` expects strings, got `1`",
             ),
             (
                 "garden \"ai\"\nnode \"qmplyuym\" {\n    slug 42\n    created \"2026-11-20T14:46:41Z\"\n}\n",

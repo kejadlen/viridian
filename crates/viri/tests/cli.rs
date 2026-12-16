@@ -510,9 +510,8 @@ fn garden() -> (TempDir, Utf8PathBuf) {
             "node \"zkqpmzxy\" {\n",
             "    slug \"harissa\"\n",
             "    created \"2026-11-21T10:00:00Z\"\n",
-            "    tags \"recipe\"\n",
-            "    tags \"spicy\"\n",
-            "    parent \"qmplyuym\"\n",
+            "    tags \"recipe\" \"spicy\"\n",
+            "    parents \"qmplyuym\"\n",
             "}\n",
         ),
     )
@@ -588,9 +587,8 @@ fn show_prints_the_edit_buffer() {
             "id \"zkqpmzxy\"\n",
             "slug \"harissa\"\n",
             "created \"2026-11-21T10:00:00Z\"\n",
-            "tags \"recipe\"\n",
-            "tags \"spicy\"\n",
-            "parent \"qmplyuym\"\n",
+            "tags \"recipe\" \"spicy\"\n",
+            "parents \"qmplyuym\"\n",
             "---\n",
             "Blend the chilis.\n",
         ));
@@ -649,7 +647,7 @@ fn new_creates_a_node_with_body_and_metadata() {
 
     let meta = fs_err::read_to_string(root.join("viri.kdl")).unwrap();
     assert!(meta.contains("slug \"sesame-noodles\""), "{meta}");
-    assert!(meta.contains("parent \"zkqpmzxy\""), "{meta}");
+    assert!(meta.contains("parents \"zkqpmzxy\""), "{meta}");
     let bodies: Vec<_> = fs_err::read_dir(&root)
         .unwrap()
         .filter_map(Result::ok)
@@ -1206,8 +1204,8 @@ fn unknown_components_show_and_survive_edits() {
     let meta = fs_err::read_to_string(root.join("viri.kdl"))
         .unwrap()
         .replace(
-            "    parent \"qmplyuym\"\n",
-            "    parent \"qmplyuym\"\n    (v2)restaurant \"mama\" seats=4 {\n        url \"https://example.com\"\n    }\n",
+            "    parents \"qmplyuym\"\n",
+            "    parents \"qmplyuym\"\n    (v2)restaurant \"mama\" seats=4 {\n        url \"https://example.com\"\n    }\n",
         );
     fs_err::write(root.join("viri.kdl"), &meta).unwrap();
 
@@ -1218,7 +1216,7 @@ fn unknown_components_show_and_survive_edits() {
         .assert()
         .success()
         .stdout(predicates::str::contains(
-            "parent \"qmplyuym\"\n(v2)restaurant \"mama\" seats=4 {\n    url \"https://example.com\"\n}\n---\n",
+            "parents \"qmplyuym\"\n(v2)restaurant \"mama\" seats=4 {\n    url \"https://example.com\"\n}\n---\n",
         ));
 
     let rename = script(
@@ -1478,7 +1476,7 @@ fn a_recipe_saves_and_shows_back_unchanged() {
         .args(["new"])
         .arg("--garden")
         .arg(&root)
-        .env("VISUAL", recipe_editor(&dir, &["source lmnoprst"], &lines))
+        .env("VISUAL", recipe_editor(&dir, &["sources lmnoprst"], &lines))
         .output()
         .unwrap();
     assert!(output.status.success(), "{output:?}");
@@ -1492,19 +1490,19 @@ fn a_recipe_saves_and_shows_back_unchanged() {
         .unwrap();
     let shown = String::from_utf8(shown.stdout).unwrap();
     // The writer quotes every string, so the bare `source` typed in comes back quoted.
-    let expected = "source \"lmnoprst\"\nrecipe {\n    yield \"8 to 12 servings\"\n    time \"active\" \"20 mins\"\n    time \"cook\" \"65 mins\"\n}\n---\n";
+    let expected = "sources \"lmnoprst\"\nrecipe {\n    yield \"8 to 12 servings\"\n    time \"active\" \"20 mins\"\n    time \"cook\" \"65 mins\"\n}\n---\n";
     assert!(shown.ends_with(expected), "{shown}");
 }
 
 #[test]
 fn bad_sources_and_recipe_fields_are_rejected_naming_the_field() {
     for (fields, lines, field) in [
-        (vec!["source zzzzzzzz"], vec![], "sources[0] (line 6)"),
-        (vec!["source qrstuvwx"], vec![], "sources[0] (line 6)"),
+        (vec!["sources zzzzzzzz"], vec![], "sources[0] (line 6)"),
+        (vec!["sources qrstuvwx"], vec![], "sources[0] (line 6)"),
         (
-            vec!["source lmnoprst", "source lmnoprst"],
+            vec!["sources lmnoprst lmnoprst"],
             vec![],
-            "sources[1] (line 8)",
+            "sources[1] (line 7)",
         ),
         (vec![], vec!["source lmnoprst"], "recipe.source (line 7)"),
         (vec![], vec!["yield \"\""], "recipe.yield (line "),

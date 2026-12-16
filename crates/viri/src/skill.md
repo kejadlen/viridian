@@ -27,22 +27,22 @@ node "<id>" {
     slug "<kebab-slug>"
     created "<UTC timestamp>"
     tags "<tag>"
-    parent "<parent id>"
-    source "<url node id>"
+    parents "<parent id>" "<another parent id>"
+    sources "<url node id>"
 }
 ```
 
 Values are quoted strings, so the file is valid KDL. `slug` and
-`created` are required. Every other child is a component, and `tags`,
-`parent`, and `source` can repeat. A `source` names a node with a
-`url` component that this node came from. Link to another node from a
-body with `[text](viri:<id>)`.
+`created` are required. Every other child is a component. `tags`,
+`parents`, and `sources` each take one or more values on one line.
+`sources` name nodes with a `url` component that this node came from.
+Link to another node from a body with `[text](viri:<id>)`.
 
 ## Commands
 
 | Command | Effect |
 |---|---|
-| `viri new [<parent>...]` | Opens the editor on a new node, with a `parent` component for each id prefix given |
+| `viri new [<parent>...]` | Opens the editor on a new node, with a `parents` line listing each id prefix given |
 | `viri edit <prefix>` | Opens the editor on an existing node |
 | `viri ls` | Lists each node's shortest unique id prefix, slug, and tags, writing a slug two gardens share as `<garden>/<slug>` |
 | `viri show <prefix>` | Prints a node in the edit buffer's format |
@@ -61,7 +61,7 @@ id "kxrvwzpm"
 slug "sesame-noodles"
 created "2026-11-21T16:02:11Z"
 tags "recipe"
-parent "qmplyuym"
+parents "qmplyuym"
 ---
 # Sesame noodles
 ```

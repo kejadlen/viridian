@@ -45,9 +45,10 @@ a garden name.
 
 ## Record a recipe with its source
 
-A `source` names a node that holds a URL, so start with that node. Any
-node can cite sources this way; a recipe is the common case. Run `viri new`, and give it a slug and a `url`
-component. Leave the body empty:
+A node's `sources` name the nodes that hold its URLs, so start with
+the url node. Any node can cite sources this way; a recipe is the
+common case. Run `viri new`, and give it a slug and a `url` component.
+Leave the body empty:
 
 ```
 ---
@@ -61,14 +62,14 @@ url {
 ```
 
 Note the id, then create the recipe with `viri new` or add to one with
-`viri edit`. Point `source` at the url node's full id:
+`viri edit`. List the url node's full id in `sources`:
 
 ```
 ---
 id "psmstrks"
 slug "cold-sesame-noodles"
 created "2026-12-15T04:11:46Z"
-source "yzuqzpqu"
+sources "yzuqzpqu"
 recipe {
     yield "4 servings"
     time "active" "20 mins"
@@ -83,8 +84,8 @@ recipe {
 ```
 
 Both nodes have to be in the same garden. A recipe adapted from two
-pages gets two `source` lines. Every field in `recipe` is optional, so
-leave out the ones you don't know.
+pages lists both: `sources "yzuqzpqu" "kxwtlmzr"`. Every field in
+`recipe` is optional, so leave out the ones you don't know.
 
 To record a time you cooked it, create an entry under the recipe with
 `viri new <recipe-prefix>`.
