@@ -46,7 +46,8 @@ pub struct NodeMeta {
     pub created: Option<Timestamp>,
     pub tags: Vec<String>,
     pub parents: Vec<NodeId>,
-    /// Nodes with a `url` component that this node came from.
+    /// Nodes this node came from or credits, such as a url node or the
+    /// person a quote is by.
     pub sources: Vec<NodeId>,
     /// Components this build doesn't know, kept so they round-trip.
     pub extra: Vec<KdlNode>,
@@ -113,16 +114,11 @@ impl NodeMeta {
         }
         for (i, source) in self.sources.iter().enumerate() {
             let path = format!("sources[{i}]");
-            match garden.iter().find(|m| m.id == *source) {
-                None => errors.push(ValidationError::new(
+            if !known.contains(source) {
+                errors.push(ValidationError::new(
                     path.clone(),
                     format!("unknown node id {source}"),
-                )),
-                Some(node) if !node.has_url() => errors.push(ValidationError::new(
-                    path.clone(),
-                    format!("node {source} has no url component"),
-                )),
-                Some(_) => {}
+                ));
             }
             if self.sources.iter().filter(|s| *s == source).count() > 1 {
                 errors.push(ValidationError::new(path, "duplicate source"));
@@ -131,6 +127,7 @@ impl NodeMeta {
         self.validate_unknown(garden, &mut errors);
         self.validate_url(garden, &mut errors);
         self.validate_recipe(&mut errors);
+        self.validate_quote(&mut errors);
         errors
     }
 
@@ -141,7 +138,7 @@ impl NodeMeta {
         let stored = garden.iter().find(|m| m.id == self.id);
         for node in &self.extra {
             let name = node.name().value();
-            if matches!(name, URL | RECIPE)
+            if matches!(name, URL | RECIPE | QUOTE)
                 || stored.is_some_and(|m| m.extra.iter().any(|n| n.name().value() == name))
             {
                 continue;
@@ -208,6 +205,28 @@ impl NodeMeta {
         }
     }
 
+    /// Checks the `quote` component, if any. It has no fields: the quoted
+    /// words are the body, and who said them is a source.
+    fn validate_quote(&self, errors: &mut Vec<ValidationError>) {
+        let mut components = self.extra.iter().filter(|n| n.name().value() == QUOTE);
+        let Some(component) = components.next() else {
+            return;
+        };
+        if components.next().is_some() {
+            errors.push(ValidationError::new(QUOTE, "`quote` appears twice"));
+        }
+        for field in component
+            .children()
+            .into_iter()
+            .flat_map(|children| children.nodes())
+        {
+            errors.push(ValidationError::new(
+                format!("{QUOTE}.{}", field.name().value()),
+                "unknown field: `quote` has none; cite who said it in `sources`",
+            ));
+        }
+    }
+
     /// Checks the `url` component, if any: one required `href` that is an
     /// absolute http or https URL no other node in the garden uses.
     fn validate_url(&self, garden: &[NodeMeta], errors: &mut Vec<ValidationError>) {
@@ -249,10 +268,6 @@ impl NodeMeta {
         }
     }
 
-    fn has_url(&self) -> bool {
-        self.extra.iter().any(|n| n.name().value() == URL)
-    }
-
     /// The `url` component's href, when it has a valid one.
     fn href(&self) -> Option<Url> {
         let component = self.extra.iter().find(|n| n.name().value() == URL)?;
@@ -269,6 +284,7 @@ impl NodeMeta {
 
 const URL: &str = "url";
 const RECIPE: &str = "recipe";
+const QUOTE: &str = "quote";
 const HREF: &str = "href";
 
 /// A `time` entry's name and value, both non-empty strings.
@@ -564,7 +580,13 @@ mod tests {
     }
 
     #[test]
-    fn a_source_must_be_a_known_url_node_cited_once() {
+    fn any_known_node_can_be_a_source() {
+        let person = meta("qmplyuym", Some("robert-heinlein"), vec![]);
+        assert!(citing(&["qmplyuym"]).validate(&[person]).is_empty());
+    }
+
+    #[test]
+    fn a_source_must_be_a_known_node_cited_once() {
         let plain = meta("qmplyuym", Some("b"), vec![]);
         let url = with_url(meta("wopxuwkn", Some("c"), vec![]), SOURCE);
         let garden = [plain, url];
@@ -572,10 +594,6 @@ mod tests {
             (
                 vec!["zzzzzzzz"],
                 vec!["sources[0]: unknown node id zzzzzzzz"],
-            ),
-            (
-                vec!["qmplyuym"],
-                vec!["sources[0]: node qmplyuym has no url component"],
             ),
             (
                 vec!["wopxuwkn", "wopxuwkn"],
@@ -645,5 +663,35 @@ mod tests {
         let mut m = with_url(meta("zkqpmzxy", Some("a"), vec![]), "recipe");
         m.extra.push("recipe".parse().unwrap());
         assert_eq!(url_errors(&m, &[]), ["recipe: `recipe` appears twice"]);
+    }
+
+    #[test]
+    fn a_bare_quote_is_valid() {
+        let m = with_url(meta("zkqpmzxy", Some("a"), vec![]), "quote");
+        assert!(url_errors(&m, &[]).is_empty());
+        let m = with_url(meta("zkqpmzxy", Some("a"), vec![]), "quote {}");
+        assert!(url_errors(&m, &[]).is_empty());
+    }
+
+    #[test]
+    fn quote_fields_are_rejected_and_point_at_sources() {
+        let m = with_url(
+            meta("zkqpmzxy", Some("a"), vec![]),
+            "quote { by \"Heinlein\"; text \"x\" }",
+        );
+        assert_eq!(
+            url_errors(&m, &[]),
+            [
+                "quote.by: unknown field: `quote` has none; cite who said it in `sources`",
+                "quote.text: unknown field: `quote` has none; cite who said it in `sources`",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_second_quote_component_is_rejected() {
+        let mut m = with_url(meta("zkqpmzxy", Some("a"), vec![]), "quote");
+        m.extra.push("quote".parse().unwrap());
+        assert_eq!(url_errors(&m, &[]), ["quote: `quote` appears twice"]);
     }
 }

@@ -1494,11 +1494,90 @@ fn a_recipe_saves_and_shows_back_unchanged() {
     assert!(shown.ends_with(expected), "{shown}");
 }
 
+/// An "editor" that fills the empty `slug ""` line with a quote crediting
+/// the given `sources` line, followed by the given component `lines`, and
+/// writes `body` below the frontmatter.
+fn quote_editor(dir: &TempDir, lines: &[&str], body: &str) -> Utf8PathBuf {
+    let mut prints = String::from("print \"slug \\\"insects\\\"\";");
+    for line in lines {
+        prints.push_str(&format!(" print \"{}\";", line.replace('"', "\\\"")));
+    }
+    script(
+        dir,
+        "fill-quote.sh",
+        &format!(
+            "#!/bin/sh\nawk '$0 == \"slug \\\"\\\"\" {{ {prints} next }} {{ print }} END {{ print \"{body}\" }}' \"$1\" > \"$1.new\" && mv \"$1.new\" \"$1\"\n"
+        ),
+    )
+}
+
+#[test]
+fn a_quote_cites_any_node_and_shows_back_unchanged() {
+    let (dir, root) = recipe_garden();
+    let output = cmd()
+        .args(["new"])
+        .arg("--garden")
+        .arg(&root)
+        .env(
+            "VISUAL",
+            quote_editor(
+                &dir,
+                &["sources qrstuvwx", "quote"],
+                "Specialisation is for insects.",
+            ),
+        )
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let prefix = stdout.split_whitespace().next().unwrap();
+    let shown = cmd()
+        .args(["show", prefix])
+        .arg("--garden")
+        .arg(&root)
+        .output()
+        .unwrap();
+    let shown = String::from_utf8(shown.stdout).unwrap();
+    let expected = "sources \"qrstuvwx\"\nquote\n---\nSpecialisation is for insects.\n";
+    assert!(shown.ends_with(expected), "{shown}");
+}
+
+#[test]
+fn quote_fields_are_rejected_naming_the_field() {
+    let (dir, root) = recipe_garden();
+    let before = fs_err::read_to_string(root.join("viri.kdl")).unwrap();
+    cmd()
+        .args(["new"])
+        .arg("--garden")
+        .arg(&root)
+        .env(
+            "VISUAL",
+            quote_editor(&dir, &["quote {", "    by \"Heinlein\"", "}"], ""),
+        )
+        .assert()
+        .failure();
+    let entry = fs_err::read_dir(kept_dir(&root))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap();
+    let saved = fs_err::read_to_string(entry.path()).unwrap();
+    assert!(
+        saved
+            .lines()
+            .any(|l| l.starts_with("// viri: quote.by (line 7)")),
+        "{saved}"
+    );
+    assert_eq!(
+        fs_err::read_to_string(root.join("viri.kdl")).unwrap(),
+        before
+    );
+}
+
 #[test]
 fn bad_sources_and_recipe_fields_are_rejected_naming_the_field() {
     for (fields, lines, field) in [
         (vec!["sources zzzzzzzz"], vec![], "sources[0] (line 6)"),
-        (vec!["sources qrstuvwx"], vec![], "sources[0] (line 6)"),
         (
             vec!["sources lmnoprst lmnoprst"],
             vec![],

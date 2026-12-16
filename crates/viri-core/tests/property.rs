@@ -180,13 +180,7 @@ fn valid_metadata_validates_clean(tc: TestCase) {
     let ids = tc.draw(id_set_gen());
     let id = nid(&tc);
     let parents: Vec<NodeId> = ids.iter().copied().collect();
-    // Every known node is a url node, each with its own href, so any of
-    // them can be a source.
-    let mut garden = garden_of(&ids);
-    for (i, node) in garden.iter_mut().enumerate() {
-        let url = format!("url {{ href \"https://example.com/{i}\" }}");
-        node.extra.push(url.parse().unwrap());
-    }
+    let garden = garden_of(&ids);
     let sources: Vec<NodeId> = parents
         .iter()
         .copied()

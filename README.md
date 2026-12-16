@@ -8,7 +8,7 @@ the command-line tool for working with a garden of nodes.
 
 Viridian is early. It runs on one laptop with no sync. It can create,
 edit, list, and show nodes, and it validates the `tags`, `parents`,
-`sources`, `url`, and `recipe` components. Queries, imports, sync, the
+`sources`, `url`, `recipe`, and `quote` components. Queries, imports, sync, the
 static site, and the iOS app come later.
 
 ## Documentation

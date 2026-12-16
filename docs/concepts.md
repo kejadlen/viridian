@@ -58,6 +58,12 @@ cites it in its `sources` component. Because the url node is shared, two
 nodes from the same page point at one node instead of copying the URL,
 and a URL is in a garden at most once. A node can cite several sources.
 
+Not every source is a web page. A quote comes from a person, and an
+excerpt from a book, so a source can be any node. The person or book
+gets a node of its own, and every quote from them cites it, the same
+way pages from one site share a url node. That's why `quote` has no
+`by` field: who said it is a source, not text on the quote.
+
 ## Ids and slugs
 
 A node's id is random, in the style of jj's change ids, and never

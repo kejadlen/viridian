@@ -7,6 +7,7 @@ command, field, and rule these guides use.
 
 - [Use several gardens](#use-several-gardens)
 - [Record a recipe with its source](#record-a-recipe-with-its-source)
+- [Save a quote and credit who said it](#save-a-quote-and-credit-who-said-it)
 - [Fix a save that failed](#fix-a-save-that-failed)
 - [Drive viri from a script](#drive-viri-from-a-script)
 - [Edit a body by hand](#edit-a-body-by-hand)
@@ -45,8 +46,8 @@ a garden name.
 
 ## Record a recipe with its source
 
-A node's `sources` name the nodes that hold its URLs, so start with
-the url node. Any node can cite sources this way; a recipe is the
+A recipe's `sources` name the url nodes that hold its URLs, so start
+with the url node. Any node can cite sources this way; a recipe is the
 common case. Run `viri new`, and give it a slug and a `url` component.
 Leave the body empty:
 
@@ -89,6 +90,39 @@ pages lists both: `sources "yzuqzpqu" "kxwtlmzr"`. Every field in
 
 To record a time you cooked it, create an entry under the recipe with
 `viri new <recipe-prefix>`.
+
+## Save a quote and credit who said it
+
+A quote credits its speaker the way a recipe credits its page: through
+`sources`. Start with a node for the person. It needs only a slug:
+
+```
+---
+id "rxwknvpm"
+slug "robert-heinlein"
+created "2026-12-16T09:00:00Z"
+---
+```
+
+Note the id, then create the quote with `viri new`. Add a bare `quote`
+line, list the person's full id in `sources`, and write the quoted
+words as the body:
+
+```
+---
+id "tnzlwqyo"
+slug "specialisation-is-for-insects"
+created "2026-12-16T09:01:30Z"
+sources "rxwknvpm"
+quote
+---
+Specialisation is for insects.
+```
+
+Every later quote from the same person cites the same node. For an
+excerpt from a book, make a node for the book and cite that, or cite
+both the book and its author. If you found the quote online, cite the
+url node too.
 
 ## Fix a save that failed
 

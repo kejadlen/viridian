@@ -13,7 +13,7 @@ including the planned sync storage that will replace `viri.kdl`.
 | id | The `node` line in `viri.kdl`, and the start of the body's filename | Yes | No |
 | `slug` | `viri.kdl`, and cosmetically the body's filename | Yes | No |
 | `created` | `viri.kdl` | Yes | No |
-| Components, such as `tags`, `parents`, `sources`, `url`, and `recipe` | `viri.kdl` | No | Some |
+| Components, such as `tags`, `parents`, `sources`, `url`, `recipe`, and `quote` | `viri.kdl` | No | Some |
 | Body | `<id> <slug>.viri`, in markdown | No | No |
 
 A node belongs to the garden whose `viri.kdl` holds it. The garden
@@ -88,7 +88,7 @@ Three things in a node can name another node:
 | Pointer | Written as | Target | Checked |
 |---|---|---|---|
 | `parents` | `parents "<id>" ...` | Any node in the same garden | On save |
-| `sources` | `sources "<id>" ...` | A node with a `url` component, in the same garden | On save |
+| `sources` | `sources "<id>" ...` | Any node in the same garden | On save |
 | Body link | `[text](viri:<id>)` | Any node | Not yet |
 
 The garden above, drawn as a graph:
@@ -101,7 +101,9 @@ cooked-for-friends ──parents──▶ cold-sesame-noodles ──sources─�
 Parents make the garden a directed acyclic graph: a node can have
 several, and a node with parents is an entry under each one. Sources
 make a URL a node of its own, so every node from one page cites the
-same url node, and an `href` appears at most once in a garden.
+same url node, and an `href` appears at most once in a garden. A
+source doesn't have to be a url node: a quote cites the node for the
+person who said it.
 
 ## What viri keeps that it doesn't know
 

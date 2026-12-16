@@ -28,14 +28,15 @@ node "<id>" {
     created "<UTC timestamp>"
     tags "<tag>"
     parents "<parent id>" "<another parent id>"
-    sources "<url node id>"
+    sources "<source id>"
 }
 ```
 
 Values are quoted strings, so the file is valid KDL. `slug` and
 `created` are required. Every other child is a component. `tags`,
 `parents`, and `sources` each take one or more values on one line.
-`sources` name nodes with a `url` component that this node came from.
+`sources` name the nodes this node came from or credits, such as a node
+with a `url` component or the person a quote is by.
 Link to another node from a body with `[text](viri:<id>)`.
 
 ## Commands

@@ -11,9 +11,10 @@ validates, with their fields and rules. A node's metadata, in
 | [`created`](#core-fields) | `created "<RFC 3339>"` | One | |
 | [`tags`](#tags) | `tags "<word>" ...` | One or more | |
 | [`parents`](#parents) | `parents "<id>" ...` | One or more | Any node |
-| [`sources`](#sources) | `sources "<id>" ...` | One or more | A node with a `url` |
+| [`sources`](#sources) | `sources "<id>" ...` | One or more | Any node |
 | [`url`](#url) | `url { href "<url>" }` | A block | |
 | [`recipe`](#recipe) | `recipe { ... }` | A block | |
+| [`quote`](#quote) | `quote` | A marker | |
 
 ## Core fields
 
@@ -79,8 +80,10 @@ parents is an entry under each of them.
 sources "yzuqzpqu"
 ```
 
-Each value is the id of a node with a [`url`](#url) component, listed
-at most once: where this node came from. Any node can cite sources.
+Each value is the id of another node, listed at most once: where this
+node came from, or who it credits. Any node can cite sources, and a
+source can be any node: a [`url`](#url) node for a web page, or a node
+for a person or a book.
 
 ## url
 
@@ -117,3 +120,16 @@ node's own [`sources`](#sources); a `source` inside `recipe`, which
 earlier builds accepted, is an error that says so. By convention,
 ingredients and directions go in the body under `## Ingredients` and
 `## Directions`; viri doesn't check them.
+
+## quote
+
+```kdl
+sources "rxwknvpm"
+quote
+```
+
+`quote` marks the node as a quote and has no fields. The quoted words
+are the body, so an excerpt can run to several paragraphs. Credit who
+said it, or the book it's from, with the node's own
+[`sources`](#sources). Any field inside `quote` is an error that says
+so.
