@@ -28,13 +28,15 @@ node "<id>" {
     created "<UTC timestamp>"
     tags "<tag>"
     parent "<parent id>"
+    source "<url node id>"
 }
 ```
 
 Values are quoted strings, so the file is valid KDL. `slug` and
-`created` are required. Every other child is a component, and `tags` and
-`parent` can repeat. Link to another node from a body with
-`[text](viri:<id>)`.
+`created` are required. Every other child is a component, and `tags`,
+`parent`, and `source` can repeat. A `source` names a node with a
+`url` component that this node came from. Link to another node from a
+body with `[text](viri:<id>)`.
 
 ## Commands
 

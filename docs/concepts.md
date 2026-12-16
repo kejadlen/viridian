@@ -24,7 +24,7 @@ node has at most one body, and it may have none. A url node, which only
 records a link, usually doesn't need one.
 
 Every other component is a small group of typed fields, such as
-`recipe`, with its `source`, `yield`, and `time`s. Each component has a
+`recipe`, with its `yield` and `time`s. Each component has a
 schema compiled into viri, and viri validates components on every save.
 Schemas apply to components, not to whole nodes, so a node can carry
 any mix of them. A node that's both a recipe and a url is fine.
@@ -47,6 +47,15 @@ what happened to their parents' subjects over time, ordered by
 creation: each time you cook a recipe, each visit to a restaurant, each
 decision on a project. Because an entry is an ordinary node, it can
 carry its own components and have entries of its own.
+
+## Sources
+
+Much of what goes in a garden comes from somewhere on the web: a
+recipe from a food blog, a video to watch, a restaurant's site. The URL
+lives on a **url node** of its own, and any node that came from it
+cites it with a `source` component. Because the url node is shared, two
+nodes from the same page point at one node instead of copying the URL,
+and a URL is in a garden at most once. A node can cite several sources.
 
 ## Ids and slugs
 
@@ -107,7 +116,7 @@ will enforce that.
 None of that enforcement exists yet. Today a garden is a directory, and
 viri can read several at once. Ids are unique across all of them, so a
 prefix names one node no matter how many gardens you have configured.
-Parents and recipe sources must stay within one garden.
+Parents and sources must stay within one garden.
 
 ## Components viri doesn't know
 

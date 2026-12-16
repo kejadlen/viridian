@@ -60,7 +60,7 @@ fn shortest_prefixes_resolve_back_to_their_id(tc: TestCase) {
 /// argument, a numeric property, and sometimes a child.
 fn component(tc: &TestCase) -> kdl::KdlNode {
     let name = tc.draw(gs::from_regex("[a-z]{1,8}").filter(|name: &String| {
-        !["id", "slug", "created", "tags", "parent"].contains(&name.as_str())
+        !["id", "slug", "created", "tags", "parent", "source"].contains(&name.as_str())
     }));
     let value = tc.draw(gs::from_regex("[ -~\t\n]{0,20}"));
     let count = tc.draw(gs::integers::<i64>());
@@ -94,6 +94,10 @@ fn buffers_round_trip_through_render_and_parse(tc: TestCase) {
         .draw(gs::vecs(id_gen()).max_size(3).unique(true))
         .into_iter()
         .collect();
+    let sources: Vec<NodeId> = tc
+        .draw(gs::vecs(id_gen()).max_size(3).unique(true))
+        .into_iter()
+        .collect();
     let extra: Vec<kdl::KdlNode> = (0..tc.draw(gs::integers::<usize>().max_value(3)))
         .map(|_| component(&tc))
         .collect();
@@ -105,6 +109,7 @@ fn buffers_round_trip_through_render_and_parse(tc: TestCase) {
         created: Some(viri_core::schema::now()),
         tags,
         parents,
+        sources,
         extra,
     };
     let rendered = buffer::render(&buffer::Buffer::new(meta.clone(), Some(body.clone())));
@@ -182,6 +187,10 @@ fn bare_and_quoted_strings_parse_identically(tc: TestCase) {
         .draw(gs::vecs(id_gen()).max_size(3).unique(true))
         .into_iter()
         .collect();
+    let sources: Vec<NodeId> = tc
+        .draw(gs::vecs(id_gen()).max_size(3).unique(true))
+        .into_iter()
+        .collect();
 
     let frontmatter = |quote: fn(&str) -> String| {
         let mut text = format!(
@@ -194,6 +203,9 @@ fn bare_and_quoted_strings_parse_identically(tc: TestCase) {
         }
         for parent in &parents {
             text.push_str(&format!("parent {}\n", quote(&parent.to_string())));
+        }
+        for source in &sources {
+            text.push_str(&format!("source {}\n", quote(&source.to_string())));
         }
         text.push_str("---\n");
         text
@@ -234,6 +246,7 @@ fn meta(id: NodeId) -> NodeMeta {
         created: Some(viri_core::schema::now()),
         tags: vec![],
         parents: vec![],
+        sources: vec![],
         extra: vec![],
     }
 }

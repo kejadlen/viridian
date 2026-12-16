@@ -180,6 +180,18 @@ fn valid_metadata_validates_clean(tc: TestCase) {
     let ids = tc.draw(id_set_gen());
     let id = nid(&tc);
     let parents: Vec<NodeId> = ids.iter().copied().collect();
+    // Every known node is a url node, each with its own href, so any of
+    // them can be a source.
+    let mut garden = garden_of(&ids);
+    for (i, node) in garden.iter_mut().enumerate() {
+        let url = format!("url {{ href \"https://example.com/{i}\" }}");
+        node.extra.push(url.parse().unwrap());
+    }
+    let sources: Vec<NodeId> = parents
+        .iter()
+        .copied()
+        .filter(|_| tc.draw(gs::booleans()))
+        .collect();
     let tags: Vec<String> = tc
         .draw(
             gs::vecs(gs::from_regex("[a-z0-9-]{1,10}"))
@@ -194,9 +206,10 @@ fn valid_metadata_validates_clean(tc: TestCase) {
         created: Some(timestamp(&tc)),
         tags,
         parents,
+        sources,
         extra: vec![],
     };
-    assert!(meta.validate(&garden_of(&ids)).is_empty());
+    assert!(meta.validate(&garden).is_empty());
 }
 
 #[test]
@@ -218,6 +231,7 @@ fn bad_slugs_are_flagged_at_the_slug_path(tc: TestCase) {
         created: Some(timestamp(&tc)),
         tags: vec![],
         parents: vec![],
+        sources: vec![],
         extra: vec![],
     };
     let errors = meta.validate(&garden_of(&ids));
@@ -236,6 +250,7 @@ fn slugs_over_the_cap_are_flagged_at_the_slug_path(tc: TestCase) {
         created: Some(timestamp(&tc)),
         tags: vec![],
         parents: vec![],
+        sources: vec![],
         extra: vec![],
     };
     let errors = meta.validate(&[]);
@@ -253,6 +268,7 @@ fn bad_components_are_flagged_at_their_index(tc: TestCase) {
         created: Some(Timestamp::UNIX_EPOCH),
         tags: vec!["ok".to_owned(), "two words".to_owned()],
         parents: vec![known_id, unknown, unknown],
+        sources: vec![],
         extra: vec![],
     };
     let errors = meta.validate(&garden_of(&known));

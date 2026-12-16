@@ -46,6 +46,8 @@ pub struct NodeMeta {
     pub created: Option<Timestamp>,
     pub tags: Vec<String>,
     pub parents: Vec<NodeId>,
+    /// Nodes with a `url` component that this node came from.
+    pub sources: Vec<NodeId>,
     /// Components this build doesn't know, kept so they round-trip.
     pub extra: Vec<KdlNode>,
 }
@@ -59,6 +61,7 @@ impl NodeMeta {
             created: Some(now()),
             tags: Vec::new(),
             parents: Vec::new(),
+            sources: Vec::new(),
             extra: Vec::new(),
         }
     }
@@ -108,9 +111,26 @@ impl NodeMeta {
                 ));
             }
         }
+        for (i, source) in self.sources.iter().enumerate() {
+            let path = format!("sources[{i}]");
+            match garden.iter().find(|m| m.id == *source) {
+                None => errors.push(ValidationError::new(
+                    path.clone(),
+                    format!("unknown node id {source}"),
+                )),
+                Some(node) if !node.has_url() => errors.push(ValidationError::new(
+                    path.clone(),
+                    format!("node {source} has no url component"),
+                )),
+                Some(_) => {}
+            }
+            if self.sources.iter().filter(|s| *s == source).count() > 1 {
+                errors.push(ValidationError::new(path, "duplicate source"));
+            }
+        }
         self.validate_unknown(garden, &mut errors);
         self.validate_url(garden, &mut errors);
-        self.validate_recipe(garden, &mut errors);
+        self.validate_recipe(&mut errors);
         errors
     }
 
@@ -130,10 +150,11 @@ impl NodeMeta {
         }
     }
 
-    /// Checks the `recipe` component, if any: an optional `source` naming a
-    /// node with a `url`, an optional non-empty `yield`, and any number of
-    /// `time <name> <value>` entries with distinct, non-empty names and values.
-    fn validate_recipe(&self, garden: &[NodeMeta], errors: &mut Vec<ValidationError>) {
+    /// Checks the `recipe` component, if any: an optional non-empty `yield`
+    /// and any number of `time <name> <value>` entries with distinct,
+    /// non-empty names and values. A recipe cites its source with the
+    /// node's own `source`, which earlier builds kept inside `recipe`.
+    fn validate_recipe(&self, errors: &mut Vec<ValidationError>) {
         let mut components = self.extra.iter().filter(|n| n.name().value() == RECIPE);
         let Some(component) = components.next() else {
             return;
@@ -141,7 +162,6 @@ impl NodeMeta {
         if components.next().is_some() {
             errors.push(ValidationError::new(RECIPE, "`recipe` appears twice"));
         }
-        let mut seen_source = false;
         let mut seen_yield = false;
         let mut names: Vec<String> = Vec::new();
         let mut times = 0_usize;
@@ -151,39 +171,10 @@ impl NodeMeta {
             .flat_map(|children| children.nodes())
         {
             match field.name().value() {
-                "source" => {
-                    if std::mem::replace(&mut seen_source, true) {
-                        errors.push(ValidationError::new(
-                            "recipe.source",
-                            "`source` appears twice",
-                        ));
-                        continue;
-                    }
-                    match block::field_value(field) {
-                        Err(message) => errors.push(ValidationError::new("recipe.source", message)),
-                        Ok(raw) => match raw.parse::<NodeId>() {
-                            Err(err) => errors.push(ValidationError::new(
-                                "recipe.source",
-                                format!("`{raw}`: {err}"),
-                            )),
-                            Ok(id) => match garden.iter().find(|m| m.id == id) {
-                                None => errors.push(ValidationError::new(
-                                    "recipe.source",
-                                    format!("unknown node id {id}"),
-                                )),
-                                Some(node)
-                                    if !node.extra.iter().any(|n| n.name().value() == URL) =>
-                                {
-                                    errors.push(ValidationError::new(
-                                        "recipe.source",
-                                        format!("node {id} has no url component"),
-                                    ));
-                                }
-                                Some(_) => {}
-                            },
-                        },
-                    }
-                }
+                "source" => errors.push(ValidationError::new(
+                    "recipe.source",
+                    "moved out of `recipe`: cite the url node with a `source` line beside `slug`",
+                )),
                 "yield" => {
                     let path = "recipe.yield";
                     if std::mem::replace(&mut seen_yield, true) {
@@ -256,6 +247,10 @@ impl NodeMeta {
             }
             Err(message) => errors.push(ValidationError::new(path, message)),
         }
+    }
+
+    fn has_url(&self) -> bool {
+        self.extra.iter().any(|n| n.name().value() == URL)
     }
 
     /// The `url` component's href, when it has a valid one.
@@ -345,6 +340,7 @@ mod tests {
             created: Some(now()),
             tags: vec![],
             parents: parents.iter().map(|p| p.parse().unwrap()).collect(),
+            sources: vec![],
             extra: vec![],
         }
     }
@@ -530,39 +526,70 @@ mod tests {
 
     #[test]
     fn a_full_recipe_is_valid() {
-        let source = with_url(meta("qmplyuym", Some("b"), vec![]), SOURCE);
-        let recipe = "recipe { source qmplyuym; yield \"8 servings\"; time active \"20 mins\"; time cook \"65 mins\" }";
-        assert!(recipe_errors(recipe, &[source]).is_empty());
+        let recipe =
+            "recipe { yield \"8 servings\"; time active \"20 mins\"; time cook \"65 mins\" }";
+        assert!(recipe_errors(recipe, &[]).is_empty());
         assert!(recipe_errors("recipe", &[]).is_empty());
     }
 
     #[test]
-    fn a_bad_source_is_rejected_at_recipe_source() {
+    fn a_source_inside_recipe_points_to_the_top_level_one() {
+        assert_eq!(
+            recipe_errors("recipe { source qmplyuym }", &[]),
+            [
+                "recipe.source: moved out of `recipe`: cite the url node with a `source` line beside `slug`"
+            ]
+        );
+    }
+
+    fn citing(sources: &[&str]) -> NodeMeta {
+        NodeMeta {
+            sources: sources.iter().map(|s| s.parse().unwrap()).collect(),
+            ..meta("zkqpmzxy", Some("a"), vec![])
+        }
+    }
+
+    #[test]
+    fn any_node_can_cite_several_url_nodes() {
+        let a = with_url(meta("qmplyuym", Some("b"), vec![]), SOURCE);
+        let b = with_url(
+            meta("wopxuwkn", Some("c"), vec![]),
+            "url { href \"https://example.com/b\" }",
+        );
+        assert!(
+            citing(&["qmplyuym", "wopxuwkn"])
+                .validate(&[a, b])
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_source_must_be_a_known_url_node_cited_once() {
         let plain = meta("qmplyuym", Some("b"), vec![]);
-        for (source, expected) in [
-            ("source zzzzzzzz", "recipe.source: unknown node id zzzzzzzz"),
+        let url = with_url(meta("wopxuwkn", Some("c"), vec![]), SOURCE);
+        let garden = [plain, url];
+        for (sources, expected) in [
             (
-                "source qmplyuym",
-                "recipe.source: node qmplyuym has no url component",
+                vec!["zzzzzzzz"],
+                vec!["sources[0]: unknown node id zzzzzzzz"],
             ),
             (
-                "source nope",
-                "recipe.source: `nope`: invalid node id: expected eight characters from the alphabet k-z",
+                vec!["qmplyuym"],
+                vec!["sources[0]: node qmplyuym has no url component"],
             ),
             (
-                "source 1",
-                "recipe.source: `source` expects a string, got `1`",
-            ),
-            (
-                "source qmplyuym; source qmplyuym",
-                "recipe.source: `source` appears twice",
+                vec!["wopxuwkn", "wopxuwkn"],
+                vec![
+                    "sources[0]: duplicate source",
+                    "sources[1]: duplicate source",
+                ],
             ),
         ] {
-            let errors = recipe_errors(
-                &format!("recipe {{ {source} }}"),
-                std::slice::from_ref(&plain),
+            assert_eq!(
+                url_errors(&citing(&sources), &garden),
+                expected,
+                "{sources:?}"
             );
-            assert!(errors.iter().any(|e| e == expected), "{source}: {errors:?}");
         }
     }
 

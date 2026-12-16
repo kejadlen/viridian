@@ -1432,10 +1432,14 @@ fn a_bad_or_duplicate_href_is_rejected_at_url_href() {
     }
 }
 
-/// An "editor" that fills the empty `slug ""` line with a slug and the given
-/// `recipe` block lines.
-fn recipe_editor(dir: &TempDir, lines: &[&str]) -> Utf8PathBuf {
-    let mut prints = String::from("print \"slug \\\"dinner\\\"\"; print \"recipe {\";");
+/// An "editor" that fills the empty `slug ""` line with a slug, the given
+/// top-level `fields`, and the given `recipe` block lines.
+fn recipe_editor(dir: &TempDir, fields: &[&str], lines: &[&str]) -> Utf8PathBuf {
+    let mut prints = String::from("print \"slug \\\"dinner\\\"\";");
+    for field in fields {
+        prints.push_str(&format!(" print \"{}\";", field.replace('"', "\\\"")));
+    }
+    prints.push_str(" print \"recipe {\";");
     for line in lines {
         prints.push_str(&format!(" print \"    {}\";", line.replace('"', "\\\"")));
     }
@@ -1466,7 +1470,6 @@ fn recipe_garden() -> (TempDir, Utf8PathBuf) {
 fn a_recipe_saves_and_shows_back_unchanged() {
     let (dir, root) = recipe_garden();
     let lines = [
-        "source lmnoprst",
         "yield \"8 to 12 servings\"",
         "time active \"20 mins\"",
         "time cook \"65 mins\"",
@@ -1475,7 +1478,7 @@ fn a_recipe_saves_and_shows_back_unchanged() {
         .args(["new"])
         .arg("--garden")
         .arg(&root)
-        .env("VISUAL", recipe_editor(&dir, &lines))
+        .env("VISUAL", recipe_editor(&dir, &["source lmnoprst"], &lines))
         .output()
         .unwrap();
     assert!(output.status.success(), "{output:?}");
@@ -1489,19 +1492,30 @@ fn a_recipe_saves_and_shows_back_unchanged() {
         .unwrap();
     let shown = String::from_utf8(shown.stdout).unwrap();
     // The writer quotes every string, so the bare `source` typed in comes back quoted.
-    let expected = "recipe {\n    source \"lmnoprst\"\n    yield \"8 to 12 servings\"\n    time \"active\" \"20 mins\"\n    time \"cook\" \"65 mins\"\n}\n---\n";
+    let expected = "source \"lmnoprst\"\nrecipe {\n    yield \"8 to 12 servings\"\n    time \"active\" \"20 mins\"\n    time \"cook\" \"65 mins\"\n}\n---\n";
     assert!(shown.ends_with(expected), "{shown}");
 }
 
 #[test]
-fn bad_recipe_fields_are_rejected_naming_the_field() {
-    for (lines, field) in [
-        (vec!["source zzzzzzzz"], "recipe.source (line "),
-        (vec!["source qrstuvwx"], "recipe.source (line "),
-        (vec!["yield \"\""], "recipe.yield (line "),
-        (vec!["time \"\" \"5 mins\""], "recipe.time[0] (line "),
-        (vec!["time cook \"\""], "recipe.time[0] (line "),
+fn bad_sources_and_recipe_fields_are_rejected_naming_the_field() {
+    for (fields, lines, field) in [
+        (vec!["source zzzzzzzz"], vec![], "sources[0] (line 6)"),
+        (vec!["source qrstuvwx"], vec![], "sources[0] (line 6)"),
         (
+            vec!["source lmnoprst", "source lmnoprst"],
+            vec![],
+            "sources[1] (line 8)",
+        ),
+        (vec![], vec!["source lmnoprst"], "recipe.source (line 7)"),
+        (vec![], vec!["yield \"\""], "recipe.yield (line "),
+        (
+            vec![],
+            vec!["time \"\" \"5 mins\""],
+            "recipe.time[0] (line ",
+        ),
+        (vec![], vec!["time cook \"\""], "recipe.time[0] (line "),
+        (
+            vec![],
             vec!["time cook \"1\"", "time cook \"2\""],
             "recipe.time[1] (line ",
         ),
@@ -1512,7 +1526,7 @@ fn bad_recipe_fields_are_rejected_naming_the_field() {
             .args(["new"])
             .arg("--garden")
             .arg(&root)
-            .env("VISUAL", recipe_editor(&dir, &lines))
+            .env("VISUAL", recipe_editor(&dir, &fields, &lines))
             .assert()
             .failure();
         let entry = fs_err::read_dir(kept_dir(&root))

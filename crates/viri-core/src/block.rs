@@ -33,6 +33,9 @@ pub fn write(out: &mut String, meta: &NodeMeta, depth: usize) {
     for parent in &meta.parents {
         write_field(out, depth, "parent", &parent.to_string());
     }
+    for source in &meta.sources {
+        write_field(out, depth, "source", &source.to_string());
+    }
     for node in &meta.extra {
         write_node(out, node, depth);
     }
@@ -124,6 +127,7 @@ pub fn parse<'a>(
         created: None,
         tags: Vec::new(),
         parents: Vec::new(),
+        sources: Vec::new(),
         extra: Vec::new(),
     };
     let mut errors = Vec::new();
@@ -131,6 +135,7 @@ pub fn parse<'a>(
     let mut seen_created = false;
     let mut tag_count = 0usize;
     let mut parent_count = 0usize;
+    let mut source_count = 0usize;
 
     for node in nodes {
         let line = line_of(source, node);
@@ -174,10 +179,16 @@ pub fn parse<'a>(
             "parent" => {
                 let path = format!("parents[{parent_count}]");
                 parent_count = parent_count.saturating_add(1);
-                match field_value(node)
-                    .and_then(|raw| NodeId::from_str(&raw).map_err(|err| format!("`{raw}`: {err}")))
-                {
+                match id_value(node) {
                     Ok(parent) => meta.parents.push(parent),
+                    Err(message) => fail(path, message),
+                }
+            }
+            "source" => {
+                let path = format!("sources[{source_count}]");
+                source_count = source_count.saturating_add(1);
+                match id_value(node) {
+                    Ok(source) => meta.sources.push(source),
                     Err(message) => fail(path, message),
                 }
             }
@@ -217,6 +228,12 @@ pub fn field_value(node: &KdlNode) -> Result<String, String> {
         return Err(format!("`{}` takes no `{{ }}` block", node.name().value()));
     }
     only_string_arg(node)
+}
+
+/// A field whose value is a node id, such as `parent` or `source`.
+fn id_value(node: &KdlNode) -> Result<NodeId, String> {
+    field_value(node)
+        .and_then(|raw| NodeId::from_str(&raw).map_err(|err| format!("`{raw}`: {err}")))
 }
 
 /// A node's single string argument; properties count as extra arguments.
@@ -261,13 +278,16 @@ mod tests {
 
     #[test]
     fn bare_and_quoted_strings_read_the_same() {
-        let bare = parse_text("slug harissa\ntags recipe\nparent qmplyuym\n").unwrap();
-        let quoted =
-            parse_text("slug \"harissa\"\ntags \"recipe\"\nparent \"qmplyuym\"\n").unwrap();
+        let bare =
+            parse_text("slug harissa\ntags recipe\nparent qmplyuym\nsource wopxuwkn\n").unwrap();
+        let quoted = parse_text(
+            "slug \"harissa\"\ntags \"recipe\"\nparent \"qmplyuym\"\nsource \"wopxuwkn\"\n",
+        )
+        .unwrap();
         assert_eq!(bare, quoted);
         assert_eq!(
             written(&bare),
-            "slug \"harissa\"\ntags \"recipe\"\nparent \"qmplyuym\"\n"
+            "slug \"harissa\"\ntags \"recipe\"\nparent \"qmplyuym\"\nsource \"wopxuwkn\"\n"
         );
     }
 
@@ -295,6 +315,8 @@ mod tests {
             "parent \"nope\"\n",
             "parent \"qmplyuym\" {\n}\n",
             "id \"zkqpmzxy\"\n",
+            "source \"qmplyuym\"\n",
+            "source 7\n",
         );
         let errors: Vec<String> = parse_text(text)
             .unwrap_err()
@@ -313,6 +335,7 @@ mod tests {
                 "parents[0] (line 7): `nope`: invalid node id: expected eight characters from the alphabet k-z",
                 "parents[1] (line 8): `parent` takes no `{ }` block",
                 "id (line 10): `id` is reserved for the node's own id",
+                "sources[1] (line 12): `source` expects a string, got `7`",
             ]
         );
     }

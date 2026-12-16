@@ -379,6 +379,7 @@ mod coverage {
             created: None,
             tags: vec![],
             parents: vec![],
+            sources: vec![],
             extra: vec![],
         });
         let out = meta.to_text();

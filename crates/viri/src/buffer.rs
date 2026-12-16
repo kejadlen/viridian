@@ -95,7 +95,11 @@ impl Frontmatter {
             return Some(block::line_of(&self.source, field));
         }
         let (field, index) = split_index(path)?;
-        let name = if field == "parents" { "parent" } else { field };
+        let name = match field {
+            "parents" => "parent",
+            "sources" => "source",
+            other => other,
+        };
         let node = find(self.doc.nodes(), name, index)?;
         Some(block::line_of(&self.source, node))
     }
@@ -276,6 +280,7 @@ mod tests {
             created: Some("2026-11-21T10:00:00Z".parse().unwrap()),
             tags: vec!["recipe".to_owned()],
             parents: vec!["qmplyuym".parse().unwrap()],
+            sources: vec![],
             extra: vec![],
         }
     }

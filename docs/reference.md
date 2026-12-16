@@ -121,8 +121,8 @@ node "psmstrks" {
     slug "cold-sesame-noodles"
     created "2026-12-15T04:11:46Z"
     tags "dinner"
+    source "yzuqzpqu"
     recipe {
-        source "yzuqzpqu"
         yield "4 servings"
         time "active" "20 mins"
     }
@@ -231,6 +231,16 @@ parent "qmplyuym"
 Repeats. Each value is the full id of a node in the same garden. A
 node can't list the same parent twice.
 
+### source
+
+```kdl
+source "yzuqzpqu"
+```
+
+Repeats. Each value is the full id of a node in the same garden that
+has a [`url`](#url) component: where this node came from. Any node can
+cite sources. A node can't list the same source twice.
+
 ### url
 
 ```kdl
@@ -249,7 +259,6 @@ Unknown fields are errors.
 
 ```kdl
 recipe {
-    source "yzuqzpqu"
     yield "4 servings"
     time "active" "20 mins"
     time "total" "30 mins"
@@ -258,11 +267,12 @@ recipe {
 
 | Field | Required | Rule |
 |---|---|---|
-| `source` | No | The full id of a node in the same garden that has a `url` component |
 | `yield` | No | Non-empty text |
 | `time` | No, repeats | A name and a value, both non-empty text. Names are distinct. |
 
-Unknown fields are errors. By convention, ingredients and directions go
+Unknown fields are errors. A recipe cites where it came from with the
+node's own [`source`](#source); a `source` inside `recipe`, which
+earlier builds accepted, is an error that says so. By convention, ingredients and directions go
 in the body under `## Ingredients` and `## Directions`; viri doesn't
 check them.
 
