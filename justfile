@@ -20,6 +20,10 @@ mutants:
     set -uo pipefail
     cargo mutants --timeout-multiplier 3 -j4
     rc=$?
+    # A timeout outranks a miss in the exit code, so 3 can hide missed mutants.
+    if [ "$rc" -eq 3 ] && [ -s mutants.out/missed.txt ]; then
+        exit 2
+    fi
     # 0 = all caught, 3 = timeouts (infinite loops from mutants, still caught).
     if [ "$rc" -eq 0 ] || [ "$rc" -eq 3 ]; then
         exit 0
