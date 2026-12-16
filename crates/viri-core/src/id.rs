@@ -30,8 +30,7 @@ impl NodeId {
         // A 32-bit space with a handful of used ids always yields an
         // unused one.
         #[allow(clippy::expect_used)]
-        return std::iter::repeat_with(NodeId::generate)
-            .find(|id| !used.contains(id))
+        return first_unused(std::iter::repeat_with(NodeId::generate), used)
             .expect("a 32-bit space always yields an unused id");
     }
 
@@ -56,6 +55,13 @@ impl NodeId {
     fn starts_with(&self, prefix: &Prefix) -> bool {
         self.encoded().starts_with(prefix.0.as_bytes())
     }
+}
+
+fn first_unused(
+    candidates: impl IntoIterator<Item = NodeId>,
+    used: &BTreeSet<NodeId>,
+) -> Option<NodeId> {
+    candidates.into_iter().find(|id| !used.contains(id))
 }
 
 impl std::fmt::Display for NodeId {
@@ -203,6 +209,15 @@ mod tests {
             let roundtrip: NodeId = id.to_string().parse().unwrap();
             assert_eq!(id, roundtrip);
         }
+    }
+
+    #[test]
+    fn skips_used_candidates() {
+        let used = BTreeSet::from([id("zkqpmzxy")]);
+        assert_eq!(
+            first_unused([id("zkqpmzxy"), id("tsrqponm")], &used),
+            Some(id("tsrqponm"))
+        );
     }
 
     #[test]

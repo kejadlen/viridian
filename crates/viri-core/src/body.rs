@@ -756,6 +756,23 @@ mod tests {
     }
     // cov-excl-macos-stop
 
+    // cov-excl-macos-start
+    #[test]
+    #[cfg_attr(
+        not(target_os = "linux"),
+        ignore = "only Linux serves /proc/sys/kernel/hostname"
+    )]
+    fn hostname_is_the_kernels() {
+        let _guard = ENV.lock().unwrap();
+        let env = std::env::var("HOSTNAME").ok();
+        // Unset, so a skipped kernel hostname can't hide behind a matching env var.
+        set_env("HOSTNAME", None);
+        let kernel = fs_err::read_to_string("/proc/sys/kernel/hostname").unwrap();
+        assert_eq!(hostname(), kernel.trim());
+        set_env("HOSTNAME", env.as_deref());
+    }
+    // cov-excl-macos-stop
+
     #[test]
     fn hostname_and_username_fall_back() {
         assert!(!hostname().is_empty());
