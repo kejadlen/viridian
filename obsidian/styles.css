@@ -1,0 +1,48 @@
+.viri-metadata dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: var(--size-4-1) var(--size-4-3);
+  margin: 0;
+}
+
+.viri-metadata dt {
+  color: var(--text-muted);
+}
+
+.viri-metadata dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.viri-links {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.viri-tag {
+  display: inline-block;
+  margin-inline-end: var(--size-4-1);
+  padding: 0 var(--size-4-2);
+  border-radius: var(--radius-s);
+  background: var(--tag-background);
+  color: var(--tag-color);
+}
+
+.viri-field-name {
+  color: var(--text-muted);
+}
+
+.viri-empty {
+  color: var(--text-muted);
+}
+
+.viri-error {
+  color: var(--text-error);
+}
+
+.viri-unresolved {
+  color: var(--text-faint);
+  text-decoration: line-through dotted;
+}

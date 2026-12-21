@@ -1,0 +1,9 @@
+{
+  "id": "viri",
+  "name": "Viri",
+  "version": "0.1.0",
+  "minAppVersion": "1.7.2",
+  "description": "Opens viridian .viri bodies, follows viri: links, and shows a node's metadata from viri.kdl.",
+  "author": "viridian",
+  "isDesktopOnly": false
+}
