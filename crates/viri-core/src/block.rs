@@ -363,6 +363,19 @@ mod tests {
     }
 
     #[test]
+    fn a_lone_property_is_not_a_field_value() {
+        let errors: Vec<String> = parse_text("slug x=\"harissa\"\n")
+            .unwrap_err()
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        assert_eq!(
+            errors,
+            ["slug (line 1): `slug` expects exactly one argument"]
+        );
+    }
+
+    #[test]
     fn names_each_problem_at_its_path_and_line() {
         let text = concat!(
             "slug 42\n",

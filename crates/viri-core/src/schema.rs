@@ -368,6 +368,8 @@ mod tests {
         let created = meta.created.unwrap();
         assert_eq!(created.subsec_nanosecond(), 0);
         assert_eq!(now().subsec_nanosecond(), 0);
+        let before = Timestamp::now().as_second();
+        assert!(now().as_second() >= before, "now() reads the clock");
     }
 
     #[test]

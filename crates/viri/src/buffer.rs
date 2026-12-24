@@ -391,7 +391,9 @@ mod tests {
             "id zkqpmzxy\n",
             "slug Not-Kebab\n",
             "tags ok \"two words\"\n",
-            "tags fine \"three more words\"\n",
+            // The first value of a later line, where an off-by-one would
+            // land on the line before.
+            "tags \"three more words\" fine\n",
             "parents qmplyuym\n",
             "---\n",
         );
@@ -406,7 +408,7 @@ mod tests {
                 "slug (line 3): expected kebab-case: lowercase letters, digits, and hyphens",
                 "created: required",
                 "tags[1] (line 4): tags must be single words without whitespace",
-                "tags[3] (line 5): tags must be single words without whitespace",
+                "tags[2] (line 5): tags must be single words without whitespace",
                 "parents[0] (line 6): unknown node id qmplyuym",
             ]
         );
